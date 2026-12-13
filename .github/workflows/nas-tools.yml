@@ -1,17 +1,10 @@
 name: nas-tools
 
 # NAS-Tools 运行镜像（Alpine + s6 + 依赖预装，容器启动时从 gitee 拉取/更新代码）
-#   源码：nas-tools/  仅构建所需（docker/ + requirements.txt + package_list.txt + version.py）
+#   源码：src/nas-tools/  仅构建所需（docker/ + requirements.txt + package_list.txt + version.py）
 #   产物：myp015/nas-tools:latest 与 :<APP_VERSION>（amd64 + arm64）
 
 on:
-  push:
-    paths:
-      - 'nas-tools/docker/**'
-      - 'nas-tools/requirements.txt'
-      - 'nas-tools/package_list.txt'
-      - 'nas-tools/version.py'
-      - '.github/workflows/nas-tools.yml'
   workflow_dispatch:
 
 env:
@@ -21,14 +14,18 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout build context (docker-src)
         uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
 
       # version.py: APP_VERSION = 'v5.5.10'
       - name: Detect version
         id: version
         run: |
-          VERSION="$(sed -ne "s/APP_VERSION\s*=\s*'v\(.*\)'/\1/gp" nas-tools/version.py)"
+          VERSION="$(sed -ne "s/APP_VERSION\s*=\s*'v\(.*\)'/\1/gp" src/nas-tools/version.py)"
           [ -n "$VERSION" ] || VERSION="latest"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           {
@@ -42,7 +39,7 @@ jobs:
       # Dockerfile 在 docker/ 下，构建上下文为 docker/，
       # 而 COPY package_list.txt / requirements.txt 需要根目录文件，构建前先复制进去
       - name: Prepare build context
-        run: cp nas-tools/package_list.txt nas-tools/requirements.txt nas-tools/docker/
+        run: cp src/nas-tools/package_list.txt src/nas-tools/requirements.txt src/nas-tools/docker/
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -60,8 +57,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./nas-tools/docker
-          file: ./nas-tools/docker/Dockerfile
+          context: ./src/nas-tools/docker
+          file: ./src/nas-tools/docker/Dockerfile
           platforms: |
             linux/amd64
             linux/arm64

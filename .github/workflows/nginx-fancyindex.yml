@@ -1,16 +1,6 @@
 name: nginx-fancyindex
 
 on:
-  push:
-    paths:
-    - 'nginx-fancyindex/Dockerfile'
-    - 'nginx-fancyindex/file.conf'
-    - 'nginx-fancyindex/docker-entrypoint.sh'
-    - 'nginx-fancyindex/docker-compose.yml'
-    - 'nginx-fancyindex/.theme/**'
-    - 'nginx-fancyindex/.dockerignore'
-    - 'nginx-fancyindex/tests/**'
-    - '.github/workflows/nginx-fancyindex.yml'
   workflow_dispatch:
 
 jobs:
@@ -18,8 +8,12 @@ jobs:
     name: buildx tag
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout build context (docker-src)
         uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
 
       - name: Set env
         run: |
@@ -42,8 +36,8 @@ jobs:
       - name: Build smoke-test image
         uses: docker/build-push-action@v6
         with:
-          context: ./nginx-fancyindex
-          file: ./nginx-fancyindex/Dockerfile
+          context: ./src/nginx-fancyindex
+          file: ./src/nginx-fancyindex/Dockerfile
           platforms: linux/amd64
           load: true
           tags: myp015/nginx-fancyindex:smoke
@@ -52,7 +46,7 @@ jobs:
             FANCYINDEX_VERSION=${{ env.FANCYINDEX_VERSION }}
 
       - name: Run smoke test
-        run: sh nginx-fancyindex/tests/smoke.sh myp015/nginx-fancyindex:smoke
+        run: sh src/nginx-fancyindex/tests/smoke.sh myp015/nginx-fancyindex:smoke
 
       - name: Login to DockerHub
         uses: docker/login-action@v3
@@ -64,8 +58,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./nginx-fancyindex
-          file: ./nginx-fancyindex/Dockerfile
+          context: ./src/nginx-fancyindex
+          file: ./src/nginx-fancyindex/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

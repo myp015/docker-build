@@ -1,10 +1,4 @@
-qBittorrent-release-4.6.7/
-qbee/
-木马案例.md
-qb.tar.gz
-qbee.zip
-test.cpp
-.reasonix/
-dockerpilot-latest.tar
-.playwright-mcp/
-下载Dockerdockerpilot-latest.tar
+# 本仓库只放工作流，源码在私有库 myp015/docker-src
+*.tar
+*.tar.gz
+*.zip

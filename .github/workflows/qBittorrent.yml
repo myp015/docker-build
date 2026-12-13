@@ -1,10 +1,6 @@
 name: qBittorrent
 
 on:
-  push:
-    paths:
-    - 'qBittorrent/Dockerfile'
-    - 'qBittorrent/root/**'
   workflow_dispatch:
 
 jobs:
@@ -12,13 +8,17 @@ jobs:
     name: buildx tag
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
+      - name: Checkout build context (docker-src)
+        uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
 
       - name: 'Set env'
         run: |
-          echo "QBITTORRENT_VER=$(echo `grep -n "QBITTORRENT_VER=" qBittorrent/Dockerfile`|awk -F= '{print $2}')" >> $GITHUB_ENV
-          echo "QBITTORRENT_EE_VER=$(echo `grep -n "QBITTORRENT_EE_VER=" qBittorrent/Dockerfile`|awk -F= '{print $2}')" >> $GITHUB_ENV
+          echo "QBITTORRENT_VER=$(echo `grep -n "QBITTORRENT_VER=" src/qBittorrent/Dockerfile`|awk -F= '{print $2}')" >> $GITHUB_ENV
+          echo "QBITTORRENT_EE_VER=$(echo `grep -n "QBITTORRENT_EE_VER=" src/qBittorrent/Dockerfile`|awk -F= '{print $2}')" >> $GITHUB_ENV
 
       - name: Set up QEMU
         id: qemu
@@ -42,8 +42,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v3
         with:
-          context: ./qBittorrent
-          file: ./qBittorrent/Dockerfile
+          context: ./src/qBittorrent
+          file: ./src/qBittorrent/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

@@ -8,8 +8,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout build context (docker-src)
         uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -18,7 +22,7 @@ jobs:
 
       - name: Build frontend
         run: |
-          cd DockerPilot/web
+          cd src/DockerPilot/web
           npm install
           npm run build
 
@@ -34,7 +38,7 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
-          context: ./DockerPilot
+          context: ./src/DockerPilot
           push: true
           tags: |
             nobody114/dockerpilot:latest

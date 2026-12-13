@@ -1,22 +1,82 @@
 # docker-build
 
-自用 Docker 镜像合集：每个子项目都是「源码 + Dockerfile + GitHub Actions」，改动推送后自动构建并发布到 Docker Hub，默认 `linux/amd64` + `linux/arm64` 双架构。镜像名前缀分两组：`nobody114/`（DockerPilot、DockerTarUpdater、qBittorrent、env-editor、open-copy）与 `myp015/`（nginx-fancyindex、Emby、nav、NAS-Tools）。
+**只放构建流水线的仓库**。每条工作流在 Actions 页面手动触发，从私有源码库 [myp015/docker-src](https://github.com/myp015/docker-src) 取构建上下文，产出 `linux/amd64` + `linux/arm64` 双架构镜像推到 Docker Hub。
+
+镜像名前缀分两组：`nobody114/`（DockerPilot、DockerTarUpdater、qBittorrent、env-editor、open-copy）与 `myp015/`（nginx-fancyindex、Emby、nav、NAS-Tools）。
+
+> 为什么拆开：本仓库是公开的，Actions 分钟数不占私有额度，双架构构建很吃时间；源码放私有库只管存放，不跑任何流水线。
 
 ## 项目一览
 
-| 项目 | 用途 | 容器端口 | 镜像 |
-|---|---|---|---|
-| [DockerPilot](DockerPilot/) | Docker 可视化管理平台（镜像拉取/导入、项目编排、批量执行、容器管理） | `20250` | `nobody114/dockerpilot` |
-| [DockerTarUpdater](DockerTarUpdater/) | 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器 | `3006` | `nobody114/dockertarupdater` |
-| [nginx-fancyindex](nginx-fancyindex/) | 只读目录文件站：nginx + fancyindex 中文主题，支持防盗链白名单 | `80` | `myp015/nginx-fancyindex` |
-| [qBittorrent](qBittorrent/) | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` |
-| [env-editor](env-editor/) | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` |
-| [open-copy](open-copy/) | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` |
-| [emby](emby/) | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` |
-| [nav](nav/) | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` |
-| [nas-tools](nas-tools/) | NAS-Tools 运行镜像（依赖预装，启动时从 gitee 拉代码） | `3000` | `myp015/nas-tools` |
+| 项目 | 用途 | 容器端口 | 镜像 | 源码 |
+|---|---|---|---|---|
+| DockerPilot | Docker 可视化管理平台（镜像拉取/导入、项目编排、批量执行、容器管理） | `20250` | `nobody114/dockerpilot` | [src](https://github.com/myp015/docker-src/tree/main/DockerPilot) |
+| DockerTarUpdater | 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器 | `3006` | `nobody114/dockertarupdater` | [src](https://github.com/myp015/docker-src/tree/main/DockerTarUpdater) |
+| nginx-fancyindex | 只读目录文件站：nginx + fancyindex 中文主题，支持防盗链白名单 | `80` | `myp015/nginx-fancyindex` | [src](https://github.com/myp015/docker-src/tree/main/nginx-fancyindex) |
+| qBittorrent | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` | [src](https://github.com/myp015/docker-src/tree/main/qBittorrent) |
+| env-editor | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` | [src](https://github.com/myp015/docker-src/tree/main/env-editor) |
+| open-copy | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` | [src](https://github.com/myp015/docker-src/tree/main/open-copy) |
+| emby | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` | [src](https://github.com/myp015/docker-src/tree/main/emby) |
+| nav | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` | [src](https://github.com/myp015/docker-src/tree/main/nav) |
+| nas-tools | NAS-Tools 运行镜像（依赖预装，启动时从 gitee 拉代码） | `3000` | `myp015/nas-tools` | [src](https://github.com/myp015/docker-src/tree/main/nas-tools) |
+
+## 怎么发一个版本
+
+1. 改源码：推到 `myp015/docker-src`（本仓库不含源码，推送不会触发任何构建）
+2. 构建：本仓库 **Actions** → 左侧选对应工作流 → **Run workflow** → 选分支 `master` → 运行
+3. 产物：双架构镜像推到 Docker Hub，tag 见下表
+
+## 工作流
+
+| 工作流 | 构建上下文 | 产出 tag |
+|---|---|---|
+| `docker-publish.yml`（DockerPilot） | `./src/DockerPilot` | `nobody114/dockerpilot:latest` |
+| `DockerTarUpdater.yml` | `./src/DockerTarUpdater` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
+| `nginx-fancyindex.yml` | `./src/nginx-fancyindex` | `myp015/nginx-fancyindex:latest`、`:BUILD_DATE`、`:nginx-1.30.9-fancyindex-0.6.0` |
+| `qBittorrent.yml` | `./src/qBittorrent` | `:latest`、`:版本号` |
+| `env-editor.yml` | `./src/env-editor` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
+| `open-copy.yml` | `./src/open-copy` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
+| `emby.yml` | `./src/emby` | `myp015/embyserver:latest`、`:官方版本号` |
+| `nav.yml` | `./src/nav` | `myp015/nav:latest`、`:前端版本号` |
+| `nas-tools.yml` | `./src/nas-tools/docker` | `myp015/nas-tools:latest`、`:APP_VERSION` |
+
+### 各条流水线的特殊处理
+
+- **DockerPilot** 前后端分离，CI 先 `cd src/DockerPilot/web && npm install && npm run build` 生成 `web/dist` 再构建（`Dockerfile` 依赖 `COPY web/dist/`）。
+- **emby** 用 `dotnet publish` 把 `src/emby/tools/emby-patch2` 重编译到 `patcher-bin/`，再基于官方 `emby/embyserver` 构建；patcher 在 `$BUILDPLATFORM` 原生执行，跨架构不走 QEMU。可输入 `emby_version` 指定官方版本（默认 `latest` 自动探测）。
+- **nav** 前端与两个 go 阶段固定 `--platform=$BUILDPLATFORM`，用 `GOOS/GOARCH=$TARGETARCH` 交叉编译，arm64 不经 QEMU（否则 node/V8 会 SIGILL）。
+- **nas-tools** 构建前把 `package_list.txt`、`requirements.txt` 复制进 `src/nas-tools/docker/`，再以该目录为上下文。
+- **nginx-fancyindex** 先构建 amd64 的 `:smoke` 镜像跑 `tests/smoke.sh`（版本、目录列表、主题资源、防盗链开关），通过后才推双架构。
+
+## 必需的 Secrets
+
+| Secret | 用途 |
+|---|---|
+| `SRC_TOKEN` | 读私有库 `myp015/docker-src` 的 PAT（`Contents: Read` 即可）。缺它所有工作流会在 checkout 步骤失败 |
+| `DOCKER_USERNAME` / `DOCKER_PASSWORD` | 推 Docker Hub；工作流同时兼容 `DOCKERHUB_USERNAME` / `DOCKERHUB_PASSWORD` |
+
+## 目录结构
+
+```
+.
+├── .github/workflows/     # 9 条流水线，一个项目一条
+│   ├── docker-publish.yml      # DockerPilot
+│   ├── DockerTarUpdater.yml
+│   ├── nginx-fancyindex.yml
+│   ├── qBittorrent.yml
+│   ├── env-editor.yml
+│   ├── open-copy.yml
+│   ├── emby.yml
+│   ├── nav.yml
+│   └── nas-tools.yml
+└── README.md
+```
+
+源码全部在 [myp015/docker-src](https://github.com/myp015/docker-src)（私有），目录名与本仓库工作流一一对应。
 
 ## 快速开始
+
+以下是各镜像的运行方式，源码目录下的 README 有更细的说明。
 
 ### DockerPilot（Docker 可视化管理平台）
 
@@ -38,7 +98,7 @@ docker run -d \
 -e APP_PORT=8080 -p 8080:8080
 ```
 
-主要能力：Pull 镜像 / 从 URL 下载 tar 导入镜像 / 多镜像源与认证；把 `docker run` 与 `docker compose` 存成「项目」，支持 `${VAR_NAME}` 路径变量与多套变量方案；批量组合多个镜像与项目一键无人值守执行；容器启停删、看日志。详见 [DockerPilot/README.md](DockerPilot/README.md)。
+主要能力：Pull 镜像 / 从 URL 下载 tar 导入镜像 / 多镜像源与认证；把 `docker run` 与 `docker compose` 存成「项目」，支持 `${VAR_NAME}` 路径变量与多套变量方案；批量组合多个镜像与项目一键无人值守执行；容器启停删、看日志。
 
 ### DockerTarUpdater
 
@@ -68,7 +128,7 @@ docker run -d \
   myp015/nginx-fancyindex:latest
 ```
 
-打开 `http://<host>:6008`。防盗链默认关闭；设为 `FANCYINDEX_ANTI_HOTLINK=on` 时用 `FANCYINDEX_ALLOWED_REFERERS="example.com *.example.com"` 指定白名单（域名不合法会让容器启动即失败）。也可以直接在 `nginx-fancyindex/` 目录里 `mkdir -p www && docker compose up -d`，默认挂载 `./www`。
+打开 `http://<host>:6008`。防盗链默认关闭；设为 `FANCYINDEX_ANTI_HOTLINK=on` 时用 `FANCYINDEX_ALLOWED_REFERERS="example.com *.example.com"` 指定白名单（域名不合法会让容器启动即失败）。也可以在源码目录里 `mkdir -p www && docker compose up -d`，默认挂载 `./www`。
 
 ### qBittorrent
 
@@ -132,7 +192,7 @@ docker run -d \
   myp015/embyserver:latest
 ```
 
-打开 `http://<host>:8096`。首页海报轮播可用 `/config/config/ext.sh` 里的 `EMBY_SWIPER=0` 关闭（或环境变量 `-e EMBY_SWIPER=0`）。基础版本由工作流输入 `emby_version` 控制（默认 `latest` 自动探测版本号）。详见 [emby/README.md](emby/README.md)。
+打开 `http://<host>:8096`。首页海报轮播可用 `/config/config/ext.sh` 里的 `EMBY_SWIPER=0` 关闭（或环境变量 `-e EMBY_SWIPER=0`）。
 
 ### nav（Sun-Panel 定制版）
 
@@ -153,7 +213,7 @@ docker run -d \
 
 ### nas-tools
 
-镜像只含运行时（Alpine + s6 + Python 依赖），**代码在容器启动时从 gitee 拉取**并自动更新，所以仓库里只放构建所需的 `docker/`、`requirements.txt`、`package_list.txt`、`version.py`。
+镜像只含运行时（Alpine + s6 + Python 依赖），**代码在容器启动时从 gitee 拉取**并自动更新，所以源码库里只有构建所需的 `docker/`、`requirements.txt`、`package_list.txt`、`version.py`。
 
 ```bash
 docker run -d \
@@ -168,48 +228,6 @@ docker run -d \
 ```
 
 打开 `http://<host>:3000`。设置 `NASTOOL_AUTO_UPDATE=false` 可关闭启动时的自动更新。
-
-## 自动构建
-
-| 工作流 | 触发条件 | 产出 |
-|---|---|---|
-| `docker-publish.yml`（DockerPilot） | 仅手动 `workflow_dispatch` | `nobody114/dockerpilot:latest` |
-| `DockerTarUpdater.yml` | 推送 `DockerTarUpdater/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
-| `nginx-fancyindex.yml` | 推送 `nginx-fancyindex/**` | `myp015/nginx-fancyindex:latest`、`:BUILD_DATE`、`:nginx-1.30.9-fancyindex-0.6.0` |
-| `qBittorrent.yml` | 推送 `qBittorrent/Dockerfile`、`qBittorrent/root/**` | `:latest`、`:版本号` |
-| `env-editor.yml` | 推送 `env-editor/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
-| `open-copy.yml` | 推送 `open-copy/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
-| `emby.yml` | 推送 `emby/**`，或手动指定官方版本 | `myp015/embyserver:latest`、`:官方版本号` |
-| `nav.yml` | 推送 `nav/**` | `myp015/nav:latest`、`:前端版本号` |
-| `nas-tools.yml` | 推送 `nas-tools/**` | `myp015/nas-tools:latest`、`:APP_VERSION` |
-
-- DockerPilot 是前后端分离项目，工作流会先在 CI 里 `cd DockerPilot/web && npm install && npm run build` 生成 `web/dist` 再构建镜像（`Dockerfile` 依赖 `COPY web/dist/`）。
-- `emby.yml` 会用 `dotnet publish` 重新编译 `emby/tools/emby-patch2` 到 `patcher-bin/`，再基于官方 `emby/embyserver` 构建；patcher 在 `$BUILDPLATFORM` 上原生执行，跨架构不需要 QEMU。
-- `nas-tools.yml` 构建前把 `package_list.txt`、`requirements.txt` 复制进 `nas-tools/docker/`，再以该目录为构建上下文（`Dockerfile` 的 `COPY` 路径按此设计）。
-- `nginx-fancyindex.yml` 先构建 amd64 的 `:smoke` 镜像跑 `tests/smoke.sh`（校验 nginx/fancyindex 版本、目录列表、主题资源、防盗链开关），通过后才构建并推送双架构。
-- nav / nas-tools / emby 的 arm64 构建会走 QEMU（nav 的 go 编译最明显），首次完整构建大约 10–20 分钟。
-- 需要的仓库 Secrets：`DOCKER_USERNAME`、`DOCKER_PASSWORD`（新工作流同时兼容 `DOCKERHUB_USERNAME` / `DOCKERHUB_PASSWORD`）。
-- 除 DockerPilot 外的八个工作流都带 `workflow_dispatch`，也可在 Actions 页面手动触发。
-
-## 目录结构
-
-```
-.
-├── .github/workflows/     # 9 个项目各一个构建流水线
-├── DockerPilot/           # FastAPI + Vue3 管理平台
-│   ├── app/              # 后端（api / core / db / models）
-│   ├── web/              # 前端（Vue 3 + Ant Design Vue + Vite）
-│   ├── config.yaml
-│   └── docker-compose.yml
-├── DockerTarUpdater/      # Flask + SocketIO，镜像 tar 自动升级
-├── nginx-fancyindex/      # nginx + fancyindex 中文主题 + 防盗链 entrypoint + tests/smoke.sh
-├── qBittorrent/           # 自编译 EE 版，含 libtorrent 构建
-├── env-editor/            # Flask，app.env 编辑器
-├── open-copy/             # Flask + Socket.IO 共享剪贴板
-├── emby/                  # 官方 base + patcher-bin 破解 + emby/ 前端增强与触发链
-├── nav/                   # Sun-Panel 定制版（Vue + Go + hello_favicon）
-└── nas-tools/             # 仅构建所需：docker/ + requirements.txt + package_list.txt + version.py
-```
 
 ## 致谢
 

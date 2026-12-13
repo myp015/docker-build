@@ -1,3 +1,0 @@
-*.sh text eol=lf
-emby/etc/services.d/emby-server/run text eol=lf
-emby/etc/services.d/emby-server/finish text eol=lf

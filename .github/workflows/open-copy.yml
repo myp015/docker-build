@@ -1,13 +1,6 @@
 name: open-copy
 
 on:
-  push:
-    paths:
-      - 'open-copy/dockerfile'
-      - 'open-copy/clipboard.py'
-      - 'open-copy/requirements.txt'
-      - 'open-copy/templates/**'
-      - 'open-copy/README.md'
   workflow_dispatch:
 
 jobs:
@@ -15,13 +8,17 @@ jobs:
     name: buildx tag
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
+      - name: Checkout build context (docker-src)
+        uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
 
       - name: Set env
         run: |
           echo "BUILD_DATE=$(date +'%Y%m%d')" >> $GITHUB_ENV
-          echo "PYTHON_VER=$(awk -F: '/^FROM python:/ {print $2}' open-copy/dockerfile | tr -d ' ')" >> $GITHUB_ENV
+          echo "PYTHON_VER=$(awk -F: '/^FROM python:/ {print $2}' src/open-copy/dockerfile | tr -d ' ')" >> $GITHUB_ENV
 
       - name: Set up QEMU
         id: qemu
@@ -44,8 +41,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v3
         with:
-          context: ./open-copy
-          file: ./open-copy/dockerfile
+          context: ./src/open-copy
+          file: ./src/open-copy/dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
