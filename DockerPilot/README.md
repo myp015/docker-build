@@ -36,13 +36,16 @@ Docker 可视化管理平台 - 通过 Web UI 管理 Docker 镜像加载和容器
 ```bash
 docker run -d \
   --name dockerpilot \
-  -p 3000:3000 \
+  -p 20250:20250 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./data:/config \
-  dockerpilot:latest
+  nobody114/dockerpilot:latest
 ```
 
-访问 http://localhost:3000
+访问 http://localhost:20250
+
+> 端口由环境变量 `APP_PORT` 控制（默认 `20250`），改端口时映射两侧保持一致，例如
+> `-e APP_PORT=8080 -p 8080:8080`。
 
 ### Docker Compose
 

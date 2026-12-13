@@ -24,13 +24,13 @@
 ```bash
 docker run -d \
   --name dockertarupdater \
-  -p 5000:5000 \
+  -p 3006:3006 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /config:/config \
   nobody114/dockertarupdater:latest
 ```
 
-访问 Web UI: http://localhost:5000
+访问 Web UI: http://localhost:3006
 
 ### 从源码构建
 
@@ -44,7 +44,7 @@ docker build -t dockertarupdater:latest .
 # 运行
 docker run -d \
   --name dockertarupdater \
-  -p 5000:5000 \
+  -p 3006:3006 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /config:/config \
   dockertarupdater:latest
@@ -99,7 +99,7 @@ DockerTarUpdater/
 ```yaml
 app:
   host: "0.0.0.0"
-  port: 5000
+  port: 3006
   debug: false
   data_dir: "/config"
   log_level: "INFO"
