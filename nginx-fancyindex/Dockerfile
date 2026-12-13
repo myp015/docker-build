@@ -7,7 +7,7 @@ COPY --chmod=755 docker-entrypoint.sh /out/usr/local/bin/docker-entrypoint.sh
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-ARG NGINX_VERSION=1.30.7-r0
+ARG NGINX_VERSION=1.30.9-r0
 ARG FANCYINDEX_VERSION=0.6.0
 
 LABEL org.opencontainers.image.title="nginx-fancyindex" \

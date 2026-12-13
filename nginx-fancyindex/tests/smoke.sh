@@ -2,6 +2,8 @@
 set -eu
 
 image=${1:?用法: smoke.sh IMAGE}
+# 期望的 nginx 包版本，默认与 Dockerfile 的 ARG 一致；CI 通过 env 传入
+nginx_version=${NGINX_VERSION:-1.30.9-r0}
 container="nginx-fancyindex-smoke-$$"
 fixture=$(mktemp -d)
 index_file=$(mktemp)
@@ -20,12 +22,12 @@ mkdir -p "$fixture/subdir"
 printf 'smoke test\n' > "$fixture/smoke.txt"
 printf 'nested smoke test\n' > "$fixture/subdir/nested.txt"
 
-docker run --rm "$image" sh -ec '
-    nginx -v 2>&1 | grep -F "nginx/1.30.7"
+docker run --rm -e EXPECTED_NGINX_VERSION="$nginx_version" "$image" sh -ec '
+    nginx -v 2>&1 | grep -F "nginx/${EXPECTED_NGINX_VERSION%%-*}"
     nginx -t
     nginx -T 2>&1 | grep -F "ngx_http_fancyindex_module.so"
-    apk info -e -v nginx | grep -Fx "nginx-1.30.7-r0"
-    apk info -e -v nginx-mod-http-fancyindex | grep -Fx "nginx-mod-http-fancyindex-1.30.7-r0"
+    apk info -e -v nginx | grep -Fx "nginx-$EXPECTED_NGINX_VERSION"
+    apk info -e -v nginx-mod-http-fancyindex | grep -Fx "nginx-mod-http-fancyindex-$EXPECTED_NGINX_VERSION"
 '
 
 # 使用随机主机端口，避免本地和 CI 运行相互冲突。

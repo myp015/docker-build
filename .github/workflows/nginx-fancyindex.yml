@@ -24,7 +24,7 @@ jobs:
       - name: Set env
         run: |
           echo "BUILD_DATE=$(date -u +'%Y%m%d-%H%M%S')" >> "$GITHUB_ENV"
-          echo "NGINX_VERSION=1.30.7-r0" >> "$GITHUB_ENV"
+          echo "NGINX_VERSION=1.30.9-r0" >> "$GITHUB_ENV"
           echo "FANCYINDEX_VERSION=0.6.0" >> "$GITHUB_ENV"
 
       - name: Set up QEMU
@@ -71,4 +71,4 @@ jobs:
           tags: |
             myp015/nginx-fancyindex:latest
             myp015/nginx-fancyindex:${{ env.BUILD_DATE }}
-            myp015/nginx-fancyindex:nginx-1.30.7-fancyindex-0.6.0
+            myp015/nginx-fancyindex:nginx-1.30.9-fancyindex-0.6.0

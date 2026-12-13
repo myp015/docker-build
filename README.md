@@ -175,7 +175,7 @@ docker run -d \
 |---|---|---|
 | `docker-publish.yml`（DockerPilot） | 仅手动 `workflow_dispatch` | `nobody114/dockerpilot:latest` |
 | `DockerTarUpdater.yml` | 推送 `DockerTarUpdater/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
-| `nginx-fancyindex.yml` | 推送 `nginx-fancyindex/**` | `myp015/nginx-fancyindex:latest`、`:BUILD_DATE`、`:nginx-1.30.7-fancyindex-0.6.0` |
+| `nginx-fancyindex.yml` | 推送 `nginx-fancyindex/**` | `myp015/nginx-fancyindex:latest`、`:BUILD_DATE`、`:nginx-1.30.9-fancyindex-0.6.0` |
 | `qBittorrent.yml` | 推送 `qBittorrent/Dockerfile`、`qBittorrent/root/**` | `:latest`、`:版本号` |
 | `env-editor.yml` | 推送 `env-editor/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
 | `open-copy.yml` | 推送 `open-copy/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
