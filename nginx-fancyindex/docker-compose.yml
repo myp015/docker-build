@@ -1,0 +1,12 @@
+services:
+  nginx-fancyindex:
+    image: myp015/nginx-fancyindex:latest
+    container_name: fancyindex
+    restart: always
+    ports:
+      - "6008:80"
+    volumes:
+      - ./www:/www:ro
+    environment:
+      FANCYINDEX_ANTI_HOTLINK: "off"
+      FANCYINDEX_ALLOWED_REFERERS: "example.com *.example.com"

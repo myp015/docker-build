@@ -5,7 +5,12 @@ on:
     paths:
     - 'nginx-fancyindex/Dockerfile'
     - 'nginx-fancyindex/file.conf'
+    - 'nginx-fancyindex/docker-entrypoint.sh'
+    - 'nginx-fancyindex/docker-compose.yml'
     - 'nginx-fancyindex/.theme/**'
+    - 'nginx-fancyindex/.dockerignore'
+    - 'nginx-fancyindex/tests/**'
+    - '.github/workflows/nginx-fancyindex.yml'
   workflow_dispatch:
 
 jobs:
@@ -14,38 +19,56 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: 'Set env'
+      - name: Set env
         run: |
-          echo "BUILD_DATE=$(date +'%Y%m%d')" >> $GITHUB_ENV
-          echo "NGINX_VER=$(echo `grep -n "FROM alpine:" nginx-fancyindex/Dockerfile`|awk -F: '{print $2}'|tr -d ' ')" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date -u +'%Y%m%d-%H%M%S')" >> "$GITHUB_ENV"
+          echo "NGINX_VERSION=1.30.7-r0" >> "$GITHUB_ENV"
+          echo "FANCYINDEX_VERSION=0.6.0" >> "$GITHUB_ENV"
 
       - name: Set up QEMU
         id: qemu
-        uses: docker/setup-qemu-action@v2
+        uses: docker/setup-qemu-action@v3
         with:
           platforms: all
 
       - name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v2
+        uses: docker/setup-buildx-action@v3
         with:
           version: latest
 
-      - name: Login to DockerHub
-        uses: docker/login-action@v2
+      - name: Build smoke-test image
+        uses: docker/build-push-action@v6
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          context: ./nginx-fancyindex
+          file: ./nginx-fancyindex/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: myp015/nginx-fancyindex:smoke
+          build-args: |
+            NGINX_VERSION=${{ env.NGINX_VERSION }}
+            FANCYINDEX_VERSION=${{ env.FANCYINDEX_VERSION }}
+
+      - name: Run smoke test
+        run: sh nginx-fancyindex/tests/smoke.sh myp015/nginx-fancyindex:smoke
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v3
+        with:
+          # 仓库统一用 DOCKER_USERNAME/DOCKER_PASSWORD，兼容其他项目沿用的 DOCKERHUB_* 命名
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
 
       - name: Build and push
-        uses: docker/build-push-action@v3
+        uses: docker/build-push-action@v6
         with:
           context: ./nginx-fancyindex
           file: ./nginx-fancyindex/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            nobody114/nginx-fancyindex:latest
-            nobody114/nginx-fancyindex:${{ env.BUILD_DATE }}
+            myp015/nginx-fancyindex:latest
+            myp015/nginx-fancyindex:${{ env.BUILD_DATE }}
+            myp015/nginx-fancyindex:nginx-1.30.7-fancyindex-0.6.0

@@ -1,6 +1,6 @@
 # docker-build
 
-自用 Docker 镜像合集：每个子项目都是「源码 + Dockerfile + GitHub Actions」，改动推送后自动构建并发布到 Docker Hub，默认 `linux/amd64` + `linux/arm64` 双架构。镜像名前缀分两组：自有工具用 `nobody114/`，从独立仓库并入的 Emby / nav / NAS-Tools 沿用 `myp015/`。
+自用 Docker 镜像合集：每个子项目都是「源码 + Dockerfile + GitHub Actions」，改动推送后自动构建并发布到 Docker Hub，默认 `linux/amd64` + `linux/arm64` 双架构。镜像名前缀分两组：`nobody114/`（DockerPilot、DockerTarUpdater、qBittorrent、env-editor、open-copy）与 `myp015/`（nginx-fancyindex、Emby、nav、NAS-Tools）。
 
 ## 项目一览
 
@@ -8,7 +8,7 @@
 |---|---|---|---|
 | [DockerPilot](DockerPilot/) | Docker 可视化管理平台（镜像拉取/导入、项目编排、批量执行、容器管理） | `20250` | `nobody114/dockerpilot` |
 | [DockerTarUpdater](DockerTarUpdater/) | 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器 | `3006` | `nobody114/dockertarupdater` |
-| [nginx-fancyindex](nginx-fancyindex/) | 带 fancyindex 主题的 nginx 文件列表站（已汉化、图标优化、开 CORS） | `80` | `nobody114/nginx-fancyindex` |
+| [nginx-fancyindex](nginx-fancyindex/) | 只读目录文件站：nginx + fancyindex 中文主题，支持防盗链白名单 | `80` | `myp015/nginx-fancyindex` |
 | [qBittorrent](qBittorrent/) | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` |
 | [env-editor](env-editor/) | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` |
 | [open-copy](open-copy/) | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` |
@@ -56,16 +56,19 @@ docker run -d \
 
 ### nginx-fancyindex
 
+只读目录文件站，主题与 `file.conf` 打进镜像，站点根固定为容器内 `/www`。
+
 ```bash
 docker run -d \
   --restart=always \
   --name nginx-file \
   -p 6008:80 \
-  -v /path/to/your/www:/www \
-  nobody114/nginx-fancyindex:latest
+  -v /path/to/your/www:/www:ro \
+  -e FANCYINDEX_ANTI_HOTLINK=off \
+  myp015/nginx-fancyindex:latest
 ```
 
-站点根目录固定为容器内 `/www`，主题与 `file.conf` 已打进镜像。
+打开 `http://<host>:6008`。防盗链默认关闭；设为 `FANCYINDEX_ANTI_HOTLINK=on` 时用 `FANCYINDEX_ALLOWED_REFERERS="example.com *.example.com"` 指定白名单（域名不合法会让容器启动即失败）。也可以直接在 `nginx-fancyindex/` 目录里 `mkdir -p www && docker compose up -d`，默认挂载 `./www`。
 
 ### qBittorrent
 
@@ -172,7 +175,7 @@ docker run -d \
 |---|---|---|
 | `docker-publish.yml`（DockerPilot） | 仅手动 `workflow_dispatch` | `nobody114/dockerpilot:latest` |
 | `DockerTarUpdater.yml` | 推送 `DockerTarUpdater/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
-| `nginx-fancyindex.yml` | 推送 `nginx-fancyindex/**` | `:latest`、`:BUILD_DATE` |
+| `nginx-fancyindex.yml` | 推送 `nginx-fancyindex/**` | `myp015/nginx-fancyindex:latest`、`:BUILD_DATE`、`:nginx-1.30.7-fancyindex-0.6.0` |
 | `qBittorrent.yml` | 推送 `qBittorrent/Dockerfile`、`qBittorrent/root/**` | `:latest`、`:版本号` |
 | `env-editor.yml` | 推送 `env-editor/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
 | `open-copy.yml` | 推送 `open-copy/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
@@ -183,6 +186,7 @@ docker run -d \
 - DockerPilot 是前后端分离项目，工作流会先在 CI 里 `cd DockerPilot/web && npm install && npm run build` 生成 `web/dist` 再构建镜像（`Dockerfile` 依赖 `COPY web/dist/`）。
 - `emby.yml` 会用 `dotnet publish` 重新编译 `emby/tools/emby-patch2` 到 `patcher-bin/`，再基于官方 `emby/embyserver` 构建；patcher 在 `$BUILDPLATFORM` 上原生执行，跨架构不需要 QEMU。
 - `nas-tools.yml` 构建前把 `package_list.txt`、`requirements.txt` 复制进 `nas-tools/docker/`，再以该目录为构建上下文（`Dockerfile` 的 `COPY` 路径按此设计）。
+- `nginx-fancyindex.yml` 先构建 amd64 的 `:smoke` 镜像跑 `tests/smoke.sh`（校验 nginx/fancyindex 版本、目录列表、主题资源、防盗链开关），通过后才构建并推送双架构。
 - nav / nas-tools / emby 的 arm64 构建会走 QEMU（nav 的 go 编译最明显），首次完整构建大约 10–20 分钟。
 - 需要的仓库 Secrets：`DOCKER_USERNAME`、`DOCKER_PASSWORD`（新工作流同时兼容 `DOCKERHUB_USERNAME` / `DOCKERHUB_PASSWORD`）。
 - 除 DockerPilot 外的八个工作流都带 `workflow_dispatch`，也可在 Actions 页面手动触发。
@@ -198,7 +202,7 @@ docker run -d \
 │   ├── config.yaml
 │   └── docker-compose.yml
 ├── DockerTarUpdater/      # Flask + SocketIO，镜像 tar 自动升级
-├── nginx-fancyindex/      # nginx + flat 主题 + file.conf
+├── nginx-fancyindex/      # nginx + fancyindex 中文主题 + 防盗链 entrypoint + tests/smoke.sh
 ├── qBittorrent/           # 自编译 EE 版，含 libtorrent 构建
 ├── env-editor/            # Flask，app.env 编辑器
 ├── open-copy/             # Flask + Socket.IO 共享剪贴板
