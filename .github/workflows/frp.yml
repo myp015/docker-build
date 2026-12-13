@@ -1,0 +1,85 @@
+name: frp
+
+# fatedier/frp 官方二进制的 frps（服务端）/ frpc（客户端）镜像
+#   源码：src/frps/、src/frpc/（仅 Dockerfile + 默认 toml）
+#   产物：myp015/frps、myp015/frpc —— :latest 与 :v<版本>（amd64 + arm64）
+#
+# 版本策略：不锁版本，触发时实时解析 fatedier/frp 最新 release 并作为 build-arg 传入，
+#           因此镜像 tag 与二进制版本始终一致；需要复现旧镜像时手动填 frp_version。
+
+on:
+  workflow_dispatch:
+    inputs:
+      frp_version:
+        description: 'frp 版本号（留空 = 实时取最新 release，如 0.70.0）'
+        required: false
+        default: ''
+
+env:
+  IMAGE_PREFIX: myp015
+
+jobs:
+  build:
+    name: build (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+          - frps
+          - frpc
+    steps:
+      - name: Checkout build context (docker-src)
+        uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
+
+      - name: Resolve frp version
+        id: ver
+        run: |
+          VERSION="${{ inputs.frp_version }}"
+          VERSION="${VERSION#v}"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(curl -fsSI https://github.com/fatedier/frp/releases/latest \
+              | awk 'tolower($1)=="location:"{sub(/.*\/tag\/v?/,""); print; exit}' | tr -d '\r')"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "::error::无法解析 fatedier/frp 最新版本"
+            exit 1
+          fi
+          echo "frp 版本: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          # 仓库统一用 DOCKER_USERNAME/DOCKER_PASSWORD，兼容其他项目沿用的 DOCKERHUB_* 命名
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./src/${{ matrix.component }}
+          file: ./src/${{ matrix.component }}/Dockerfile
+          platforms: |
+            linux/amd64
+            linux/arm64
+          push: true
+          provenance: false
+          build-args: |
+            FRP_VERSION=${{ steps.ver.outputs.version }}
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.component }}:latest
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.component }}:v${{ steps.ver.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/myp015/docker-build
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}

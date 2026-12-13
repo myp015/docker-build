@@ -2,7 +2,7 @@
 
 **只放构建流水线的仓库**。每条工作流在 Actions 页面手动触发，从私有源码库 [myp015/docker-src](https://github.com/myp015/docker-src) 取构建上下文，产出 `linux/amd64` + `linux/arm64` 双架构镜像推到 Docker Hub。
 
-镜像名前缀分两组：`nobody114/`（DockerPilot、DockerTarUpdater、qBittorrent、env-editor、open-copy）与 `myp015/`（nginx-fancyindex、Emby、nav、NAS-Tools）。
+镜像名前缀分两组：`nobody114/`（DockerPilot、DockerTarUpdater、qBittorrent、env-editor、open-copy）与 `myp015/`（nginx-fancyindex、Emby、nav、NAS-Tools、frps、frpc、wxchat）。
 
 > 为什么拆开：本仓库是公开的，Actions 分钟数不占私有额度，双架构构建很吃时间；源码放私有库只管存放，不跑任何流水线。
 
@@ -15,10 +15,13 @@
 | nginx-fancyindex | 只读目录文件站：nginx + fancyindex 中文主题，支持防盗链白名单 | `80` | `myp015/nginx-fancyindex` | [src](https://github.com/myp015/docker-src/tree/main/nginx-fancyindex) |
 | qBittorrent | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` | [src](https://github.com/myp015/docker-src/tree/main/qBittorrent) |
 | env-editor | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` | [src](https://github.com/myp015/docker-src/tree/main/env-editor) |
+| frps | frp 内网穿透服务端（官方二进制，构建时实时取最新版） | `7000` / `7500` / `80` / `443` | `myp015/frps` | [src](https://github.com/myp015/docker-src/tree/main/frps) |
+| frpc | frp 内网穿透客户端（官方二进制，构建时实时取最新版） | 无（出站） | `myp015/frpc` | [src](https://github.com/myp015/docker-src/tree/main/frpc) |
 | open-copy | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` | [src](https://github.com/myp015/docker-src/tree/main/open-copy) |
 | emby | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` | [src](https://github.com/myp015/docker-src/tree/main/emby) |
 | nav | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` | [src](https://github.com/myp015/docker-src/tree/main/nav) |
 | nas-tools | NAS-Tools 运行镜像（依赖预装，启动时从 gitee 拉代码） | `3000` | `myp015/nas-tools` | [src](https://github.com/myp015/docker-src/tree/main/nas-tools) |
+| wxchat | 企业微信（微信代理）转发服务，纯 nginx 静态镜像 | `80` | `myp015/wxchat` | [src](https://github.com/myp015/docker-src/tree/main/wxchat) |
 
 ## 怎么发一个版本
 
@@ -39,6 +42,8 @@
 | `emby.yml` | `./src/emby` | `myp015/embyserver:latest`、`:官方版本号` |
 | `nav.yml` | `./src/nav` | `myp015/nav:latest`、`:前端版本号` |
 | `nas-tools.yml` | `./src/nas-tools/docker` | `myp015/nas-tools:latest`、`:APP_VERSION` |
+| `frp.yml` | `./src/frps`、`./src/frpc`（matrix） | `myp015/frps:latest`、`:v版本号`；`myp015/frpc` 同上 |
+| `wxchat.yml` | `./src/wxchat` | `myp015/wxchat:latest`、`:BUILD_DATE` |
 
 ### 各条流水线的特殊处理
 
@@ -47,6 +52,7 @@
 - **nav** 前端与两个 go 阶段固定 `--platform=$BUILDPLATFORM`，用 `GOOS/GOARCH=$TARGETARCH` 交叉编译，arm64 不经 QEMU（否则 node/V8 会 SIGILL）。
 - **nas-tools** 构建前把 `package_list.txt`、`requirements.txt` 复制进 `src/nas-tools/docker/`，再以该目录为上下文。
 - **nginx-fancyindex** 先构建 amd64 的 `:smoke` 镜像跑 `tests/smoke.sh`（版本、目录列表、主题资源、防盗链开关），通过后才推双架构。
+- **frp** 不锁版本：触发时用 `curl` 跟随 `fatedier/frp` 的 `releases/latest` 解析版本号，作为 `FRP_VERSION` 传给 Dockerfile（`frps`、`frpc` 两个 job 并行）。需要复现旧镜像时在 `frp_version` 输入框填 `x.y.z`。两个目录只留 `Dockerfile` + 默认 `toml`，二进制按 `TARGETARCH` 从官方 release 下载。
 
 ## 必需的 Secrets
 
@@ -59,16 +65,18 @@
 
 ```
 .
-├── .github/workflows/     # 9 条流水线，一个项目一条
+├── .github/workflows/     # 11 条流水线（frp 一条管两个镜像）
 │   ├── docker-publish.yml      # DockerPilot
 │   ├── DockerTarUpdater.yml
 │   ├── nginx-fancyindex.yml
 │   ├── qBittorrent.yml
 │   ├── env-editor.yml
+│   ├── frp.yml                 # frps + frpc
 │   ├── open-copy.yml
 │   ├── emby.yml
 │   ├── nav.yml
-│   └── nas-tools.yml
+│   ├── nas-tools.yml
+│   └── wxchat.yml
 └── README.md
 ```
 
@@ -229,6 +237,49 @@ docker run -d \
 
 打开 `http://<host>:3000`。设置 `NASTOOL_AUTO_UPDATE=false` 可关闭启动时的自动更新。
 
+### frps（内网穿透服务端）
+
+镜像里是从 `fatedier/frp` 官方 release 取的原版二进制，`/frp` 里带一份默认 `frps.toml`。挂载 `/frp` 后以宿主配置为准。
+
+```bash
+docker run -d \
+  --name frps \
+  --restart unless-stopped \
+  --network host \
+  -v ./frps:/frp \
+  myp015/frps:latest
+```
+
+先跑一次生成 `./frps/frps.toml`，改掉 `auth.token`、`webServer.password` 后再重启。`--network host` 是为了让 vhost 的 80/443、7000、7500 以及 `allowPorts` 保留端口（10001-50000）都能直通；不用 host 模式就逐个 `-p` 映射，并同步调整 toml 里的端口。Web 面板默认 `http://<host>:7500`（admin/admin）。
+
+### frpc（内网穿透客户端）
+
+```bash
+docker run -d \
+  --name frpc \
+  --restart unless-stopped \
+  -v ./frpc:/frp \
+  myp015/frpc:latest
+```
+
+`./frpc/frpc.toml` 里填 `serverAddr` / `serverPort` / `auth.token` 与 `[[proxies]]` 条目；改完 `docker restart frpc` 生效。frpc 自身不监听端口，需要 host 网络时再加 `--network host`（反代本机服务会用到 `127.0.0.1`）。
+
+> 两个镜像 tag 与二进制版本一致（`:latest` 跟 `:v0.70.0` 这类），`docker inspect` 里的 `org.opencontainers.image.version` 可查实际版本。
+
+### wxchat（企业微信代理）
+
+给 MoviePilot 之类的工具做微信推送时的固定出口，nginx 把 `/cgi-bin/*` 反代到 `qyapi.weixin.qq.com`。
+
+```bash
+docker run -d \
+  --name wxchat \
+  --restart=always \
+  -p 80:80 \
+  myp015/wxchat:latest
+```
+
+浏览器打开 `http://<host>` 显示「微信代理搭建成功」即就绪，业务侧把企微 API 地址指向 `http://<host>` 即可。
+
 ## 致谢
 
-`qBittorrent` 参考 [gshang2017/docker](https://github.com/gshang2017/docker)，`nginx-fancyindex` 基于 [shiharuharu/docker-nginx-fancyindex](https://github.com/shiharuharu/docker-nginx-fancyindex) 与 [alehaa/nginx-fancyindex-flat-theme](https://github.com/alehaa/nginx-fancyindex-flat-theme)，Emby 破解方案参考 [amilys/embyserver](https://hub.docker.com/r/amilys/embyserver)，`nav` 基于 [Sun-Panel](https://github.com/hslr-s/sun-panel)。
+`qBittorrent` 参考 [gshang2017/docker](https://github.com/gshang2017/docker)，`nginx-fancyindex` 基于 [shiharuharu/docker-nginx-fancyindex](https://github.com/shiharuharu/docker-nginx-fancyindex) 与 [alehaa/nginx-fancyindex-flat-theme](https://github.com/alehaa/nginx-fancyindex-flat-theme)，Emby 破解方案参考 [amilys/embyserver](https://hub.docker.com/r/amilys/embyserver)，`nav` 基于 [Sun-Panel](https://github.com/hslr-s/sun-panel)，`frps`/`frpc` 的镜像布局参考 [stilleshan/frps](https://github.com/stilleshan/frps) 与 [stilleshan/frpc](https://github.com/stilleshan/frpc)（二进制来自 [fatedier/frp](https://github.com/fatedier/frp)），`wxchat` 来自 [DDS-Derek/wxchat-Docker](https://github.com/DDS-Derek/wxchat-Docker)。
