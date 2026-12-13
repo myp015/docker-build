@@ -338,6 +338,8 @@ docker run -d \
 
 版本由 `qBittorrent/Dockerfile` 里的 `QBITTORRENT_VER` / `QBITTORRENT_EE_VER` 决定，构建时打进 tag。
 
+打开 `http://<host>:8989`，默认账号 **`admin` / `Abcd.1234`**。这个密码只在 `/config` 首次初始化时写入，已经跑过旧版本的要删掉 `config/qBittorrent/config/qBittorrent.conf` 再重启才会生效（或在「设置 → WebUI」里手动改）。镜像同时关掉了 `CSRFProtection`、`HostHeaderValidation`、`LocalHostAuth`，**暴露到公网前一定先改密码**。
+
 ### env-editor
 
 ```bash
