@@ -419,12 +419,9 @@ docker run -d \
 
 打开 `http://<host>:3000`。设置 `NASTOOL_AUTO_UPDATE=false` 可关闭启动时的自动更新。
 
-两点与上游发行版不同：
+与上游发行版的一处差异：**依赖补全**。`app/message/client/slack.py` 顶层 import `slack_sdk` / `slack_bolt`，但上游 `requirements.txt` 漏列，全新镜像会 `ModuleNotFoundError: No module named 'slack_sdk'` 直接崩。镜像里已补装这两个包（`requirements.txt` 与 `Dockerfile` 各加一份，构建期 import 校验兜底）。
 
-- **依赖补全**：`app/message/client/slack.py` 顶层 import `slack_sdk` / `slack_bolt`，但上游 `requirements.txt` 漏列，全新镜像会 `ModuleNotFoundError: No module named 'slack_sdk'` 直接崩。镜像里已补装这两个包。
-- **去掉防盗版死循环**：上游 `010-update` 在 `NASTOOL_AUTO_UPDATE != true` 或 `REPO_URL` 不匹配时会死循环打印「你不是在--AINAS--淘宝店铺购买的」，把容器卡在启动阶段。镜像版本已删除该逻辑，`REPO_URL` 只做提示不阻塞（支持 `gitee.com/myp015/nas-tools.git` 与 `gitee.com/myp015/nastool.git`）。
-
-源码仓库那份 `010-update` 由 `gitssh_update.sh` 同步时清理；镜像里也把 `compare` 收窄为只同步 `services.d`，避免启动时被仓库里的旧脚本覆盖回去。
+`010-update` 与上游保持一致，未做改动。
 
 ### frps（内网穿透服务端）
 
