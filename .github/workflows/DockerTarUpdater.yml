@@ -46,6 +46,6 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            nobody114/dockertarupdater:latest
-            nobody114/dockertarupdater:${{ env.BUILD_DATE }}
-            nobody114/dockertarupdater:python-${{ env.PYTHON_VER }}
+            myp015/dockertarupdater:latest
+            myp015/dockertarupdater:${{ env.BUILD_DATE }}
+            myp015/dockertarupdater:python-${{ env.PYTHON_VER }}

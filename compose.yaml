@@ -27,7 +27,7 @@ services:
   # Docker 可视化管理平台：拉镜像 / 存 compose 项目 / 批量执行
   dockerpilot:
     <<: *common
-    image: nobody114/dockerpilot:latest
+    image: myp015/dockerpilot:latest
     container_name: dockerpilot
     ports:
       - "${APP_PORT:-20250}:20250"
@@ -43,7 +43,7 @@ services:
   # 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器
   dockertarupdater:
     <<: *common
-    image: nobody114/dockertarupdater:latest
+    image: myp015/dockertarupdater:latest
     container_name: dockertarupdater
     ports:
       - "${DOCKERTARUPDATER_PORT:-3006}:3006"
@@ -56,7 +56,7 @@ services:
   # app.env 配置文件的 Web 编辑器
   env-editor:
     <<: *common
-    image: nobody114/env-editor:latest
+    image: myp015/env-editor:latest
     container_name: env-editor
     ports:
       - "${ENVEDITOR_PORT:-8000}:8000"
@@ -70,7 +70,7 @@ services:
   # 局域网共享剪贴板（Flask + Socket.IO + SQLite）
   open-copy:
     <<: *common
-    image: nobody114/open-copy:latest
+    image: myp015/open-copy:latest
     container_name: open-copy
     ports:
       # 容器内固定 8000，宿主默认 8001 以避开 env-editor
@@ -87,7 +87,7 @@ services:
   # 自编译 qBittorrent + Enhanced Edition
   qbittorrent:
     <<: *common
-    image: nobody114/qbittorrent:latest
+    image: myp015/qbittorrent:latest
     container_name: qbittorrent
     ports:
       - "${QB_WEBUI_PORT:-8989}:${QB_WEBUI_PORT:-8989}"

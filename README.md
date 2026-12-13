@@ -2,7 +2,7 @@
 
 **只放构建流水线的仓库**。每条工作流在 Actions 页面手动触发，从私有源码库 [myp015/docker-src](https://github.com/myp015/docker-src) 取构建上下文，产出 `linux/amd64` + `linux/arm64` 双架构镜像推到 Docker Hub。
 
-镜像名前缀分两组：`nobody114/`（DockerPilot、DockerTarUpdater、qBittorrent、env-editor、open-copy）与 `myp015/`（nginx-fancyindex、Emby、nav、NAS-Tools、frps、frpc、wxchat）。
+所有镜像统一在 `myp015/` 账号下：`dockerpilot`、`dockertarupdater`、`qbittorrent`、`env-editor`、`open-copy`、`nginx-fancyindex`、`embyserver`、`nav`、`nas-tools`、`frps`、`frpc`、`wxchat`。
 
 > 为什么拆开：本仓库是公开的，Actions 分钟数不占私有额度，双架构构建很吃时间；源码放私有库只管存放，不跑任何流水线。
 
@@ -12,14 +12,14 @@
 
 | 项目 | 用途 | 容器端口 | 镜像 | 源码 |
 |---|---|---|---|---|
-| DockerPilot | Docker 可视化管理平台（镜像拉取/导入、项目编排、批量执行、容器管理） | `20250` | `nobody114/dockerpilot` | [src](https://github.com/myp015/docker-src/tree/main/DockerPilot) |
-| DockerTarUpdater | 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器 | `3006` | `nobody114/dockertarupdater` | [src](https://github.com/myp015/docker-src/tree/main/DockerTarUpdater) |
+| DockerPilot | Docker 可视化管理平台（镜像拉取/导入、项目编排、批量执行、容器管理） | `20250` | `myp015/dockerpilot` | [src](https://github.com/myp015/docker-src/tree/main/DockerPilot) |
+| DockerTarUpdater | 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器 | `3006` | `myp015/dockertarupdater` | [src](https://github.com/myp015/docker-src/tree/main/DockerTarUpdater) |
 | nginx-fancyindex | 只读目录文件站：nginx + fancyindex 中文主题，支持防盗链白名单 | `80` | `myp015/nginx-fancyindex` | [src](https://github.com/myp015/docker-src/tree/main/nginx-fancyindex) |
-| qBittorrent | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` | [src](https://github.com/myp015/docker-src/tree/main/qBittorrent) |
-| env-editor | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` | [src](https://github.com/myp015/docker-src/tree/main/env-editor) |
+| qBittorrent | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `myp015/qbittorrent` | [src](https://github.com/myp015/docker-src/tree/main/qBittorrent) |
+| env-editor | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `myp015/env-editor` | [src](https://github.com/myp015/docker-src/tree/main/env-editor) |
 | frps | frp 内网穿透服务端（官方二进制，实时取最新版；默认仅 `bindPort = 3699`） | `3699` | `myp015/frps` | [src](https://github.com/myp015/docker-src/tree/main/frps) |
 | frpc | frp 客户端 + 零鉴权 Web 管理页（浏览器改配置/增删隧道/看日志） | `7070` | `myp015/frpc` | [src](https://github.com/myp015/docker-src/tree/main/frpc) |
-| open-copy | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` | [src](https://github.com/myp015/docker-src/tree/main/open-copy) |
+| open-copy | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `myp015/open-copy` | [src](https://github.com/myp015/docker-src/tree/main/open-copy) |
 | emby | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` | [src](https://github.com/myp015/docker-src/tree/main/emby) |
 | nav | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` | [src](https://github.com/myp015/docker-src/tree/main/nav) |
 | nas-tools | NAS-Tools 运行镜像（依赖预装，启动时从 gitee 拉代码） | `3000` | `myp015/nas-tools` | [src](https://github.com/myp015/docker-src/tree/main/nas-tools) |
@@ -35,7 +35,7 @@
 
 | 工作流 | 构建上下文 | 产出 tag |
 |---|---|---|
-| `docker-publish.yml`（DockerPilot） | `./src/DockerPilot` | `nobody114/dockerpilot:latest` |
+| `docker-publish.yml`（DockerPilot） | `./src/DockerPilot` | `myp015/dockerpilot:latest` |
 | `DockerTarUpdater.yml` | `./src/DockerTarUpdater` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
 | `nginx-fancyindex.yml` | `./src/nginx-fancyindex` | `myp015/nginx-fancyindex:latest`、`:BUILD_DATE`、`:nginx-1.30.9-fancyindex-0.6.0` |
 | `qBittorrent.yml` | `./src/qBittorrent` | `:latest`、`:版本号` |
@@ -277,7 +277,7 @@ docker run -d \
   -p 20250:20250 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./dockerpilot/config:/config \
-  nobody114/dockerpilot:latest
+  myp015/dockerpilot:latest
 ```
 
 打开 `http://<host>:20250`。端口由 `APP_PORT` 控制（默认 20250），改端口时映射两侧保持一致：
@@ -297,7 +297,7 @@ docker run -d \
   -p 3006:3006 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./dockertarupdater:/config \
-  nobody114/dockertarupdater:latest
+  myp015/dockertarupdater:latest
 ```
 
 打开 `http://<host>:3006`。支持 Cron 与「间隔分钟」两种调度，重建容器时保留原端口/卷/环境变量。
@@ -333,7 +333,7 @@ docker run -d \
   -p 8989:8989 \
   -v ./qbittorrent/config:/config \
   -v ./Downloads:/Downloads \
-  nobody114/qbittorrent:latest
+  myp015/qbittorrent:latest
 ```
 
 版本由 `qBittorrent/Dockerfile` 里的 `QBITTORRENT_VER` / `QBITTORRENT_EE_VER` 决定，构建时打进 tag。
@@ -346,7 +346,7 @@ docker run -d \
   --restart unless-stopped \
   -p 8000:8000 \
   -v /path/to/config:/config \
-  nobody114/env-editor:latest
+  myp015/env-editor:latest
 ```
 
 读取并编辑 `/config/app.env`，`descriptions.json` 提供 23 项配置的中文说明。
@@ -359,7 +359,7 @@ docker run -d \
   --restart unless-stopped \
   -p 8000:8000 \
   -v ./open-copy/clipboard.db:/clipboard.db \
-  nobody114/open-copy:latest
+  myp015/open-copy:latest
 ```
 
 打开 `http://<host>:8000`，多设备共享文本，停止输入 3 秒自动保存。数据库 `clipboard.db` 默认写在容器根目录，挂载出来才能持久化。

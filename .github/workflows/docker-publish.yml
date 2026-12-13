@@ -41,6 +41,6 @@ jobs:
           context: ./src/DockerPilot
           push: true
           tags: |
-            nobody114/dockerpilot:latest
+            myp015/dockerpilot:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
