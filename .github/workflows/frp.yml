@@ -82,6 +82,23 @@ jobs:
         if: matrix.component == 'frpc'
         run: sh src/frpc/tests/smoke.sh myp015/frpc:smoke
 
+      # frps 的冒烟重点是「挂载空 /frp 后仍能启动」（二进制曾放在 /frp 里被挂载遮住）
+      - name: Build smoke image (frps)
+        if: matrix.component == 'frps'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./src/frps
+          file: ./src/frps/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: myp015/frps:smoke
+          build-args: |
+            FRP_VERSION=${{ steps.ver.outputs.version }}
+
+      - name: Run smoke test (frps)
+        if: matrix.component == 'frps'
+        run: sh src/frps/tests/smoke.sh myp015/frps:smoke
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:

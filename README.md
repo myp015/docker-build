@@ -56,6 +56,7 @@
 - **nginx-fancyindex** 先构建 amd64 的 `:smoke` 镜像跑 `tests/smoke.sh`（版本、目录列表、主题资源、防盗链开关），通过后才推双架构。
 - **frp** 不锁版本：触发时用 `curl` 跟随 `fatedier/frp` 的 `releases/latest` 解析版本号，作为 `FRP_VERSION` 传给 Dockerfile（`frps`、`frpc` 两个 job 并行）。需要复现旧镜像时在 `frp_version` 输入框填 `x.y.z`。两个目录只留运行必需文件，二进制按 `TARGETARCH` 从官方 release 下载。
 - **frpc** 带零鉴权 Web 管理页，流水线先构建 amd64 的 `:smoke` 镜像跑 `src/frpc/tests/smoke.sh`（页面可达、默认配置由 entrypoint 生成、保存后配置落盘、非法输入返回 400），通过后才推双架构。
+- **frps** 同样先跑 `src/frps/tests/smoke.sh`：把**空目录**挂到 `/frp` 后容器能否起来（回归二进制被挂载遮住的坑）、默认配置是否落地、3699 是否监听、已有配置是否被覆盖。
 
 ## 必需的 Secrets
 
@@ -283,6 +284,9 @@ tar czf myp015-backup.tar.gz compose data
 **Emby / qBittorrent 生成的文件属主是 root**
 `UID` / `GID`（nas-tools 是 `PUID` / `PGID`）没对上宿主用户。改对应 yaml 后 `docker compose -f xxx.yaml up -d --force-recreate`，再 `chown -R` 修一次已有文件。
 
+**frps 报 `exec: "/frp/frps": no such file or directory`**
+旧镜像把二进制放在 `/frp` 里，`-v ../data/frps:/frp` 一挂空目录就把它遮住了。`docker pull myp015/frps:latest` 再 `up -d` 即可（新镜像二进制在 `/usr/local/bin/frps`）。应急也可以只挂配置文件：`-v ../data/frps/frps.toml:/frp/frps.toml`。
+
 **frpc 要反代宿主机上的服务**
 容器内 `127.0.0.1` 指向容器自己。把 `compose/frpc.yaml` 的 `ports` 注释掉，打开 `network_mode: host`，管理页变成 `http://<host>:7070`。
 
@@ -455,7 +459,9 @@ docker run -d \
 
 ### frps（内网穿透服务端）
 
-镜像里是从 `fatedier/frp` 官方 release 取的原版二进制，`/frp` 里带一份极简 `frps.toml`（只有 `bindPort = 3699`，取自 [jackloves111/frps](https://github.com/jackloves111/frps) 模板）。
+镜像里是从 `fatedier/frp` 官方 release 取的原版二进制，装在 `/usr/local/bin/frps`；配置文件在 `/frp/frps.toml`，首次启动若挂载目录里没有就自动写入极简模板（只有 `bindPort = 3699`，取自 [jackloves111/frps](https://github.com/jackloves111/frps)），已有配置不会覆盖。
+
+> `/frp` 是挂载点，**二进制不在里面**——早期镜像把 frps 放在 `/frp/frps`，一挂空目录就被遮住，启动报 `exec: "/frp/frps": no such file or directory`。现在 `docker pull myp015/frps:latest` 即可。
 
 ```bash
 docker run -d \
