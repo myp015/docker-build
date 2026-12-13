@@ -1,0 +1,211 @@
+# =============================================================================
+# docker-build 全家桶 —— Docker Compose 部署文件
+#
+# 三步上手：
+#   1. cp .env.example .env      # 按需改端口与数据目录
+#   2. docker compose up -d      # 拉起全部服务（也可只起某几个，见 README）
+#   3. docker compose ps         # 看状态
+#
+# 服务之间没有任何依赖关系，不需要的直接把整段注释掉即可。
+# 所有宿主机端口都能在 .env 里改，默认值已互相错开、不会冲突。
+# =============================================================================
+
+name: myp015
+
+# 统一重启策略 + 日志轮转，避免 NAS 上日志无限增长
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # ========================= 管理工具 =========================
+
+  # Docker 可视化管理平台：拉镜像 / 存 compose 项目 / 批量执行
+  dockerpilot:
+    <<: *common
+    image: nobody114/dockerpilot:latest
+    container_name: dockerpilot
+    ports:
+      - "${APP_PORT:-20250}:20250"
+    volumes:
+      # 必须挂 docker.sock，否则管理不了宿主机容器
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DATA_DIR:-./data}/dockerpilot/config:/config
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DOCKER_SOCKET: /var/run/docker.sock
+      APP_PORT: 20250
+
+  # 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器
+  dockertarupdater:
+    <<: *common
+    image: nobody114/dockertarupdater:latest
+    container_name: dockertarupdater
+    ports:
+      - "${DOCKERTARUPDATER_PORT:-3006}:3006"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${DATA_DIR:-./data}/dockertarupdater:/config
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+
+  # app.env 配置文件的 Web 编辑器
+  env-editor:
+    <<: *common
+    image: nobody114/env-editor:latest
+    container_name: env-editor
+    ports:
+      - "${ENVEDITOR_PORT:-8000}:8000"
+    volumes:
+      # 指向要编辑的 app.env 所在目录，默认落在 DATA_DIR 下
+      - ${ENVEDITOR_CONFIG:-./data/env-editor/config}:/config
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      ENV_ROOT: /config
+
+  # 局域网共享剪贴板（Flask + Socket.IO + SQLite）
+  open-copy:
+    <<: *common
+    image: nobody114/open-copy:latest
+    container_name: open-copy
+    ports:
+      # 容器内固定 8000，宿主默认 8001 以避开 env-editor
+      - "${OPENCOPY_PORT:-8001}:8000"
+    volumes:
+      # 单文件挂载：宿主文件必须先存在，否则 Docker 会建成目录
+      # 启动前执行：mkdir -p data/open-copy && touch data/open-copy/clipboard.db
+      - ${DATA_DIR:-./data}/open-copy/clipboard.db:/clipboard.db
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+
+  # ========================= 媒体与下载 =========================
+
+  # 自编译 qBittorrent + Enhanced Edition
+  qbittorrent:
+    <<: *common
+    image: nobody114/qbittorrent:latest
+    container_name: qbittorrent
+    ports:
+      - "${QB_WEBUI_PORT:-8989}:${QB_WEBUI_PORT:-8989}"
+      # BT 监听端口：宿主改端口时容器内仍是 6881，靠映射对齐
+      - "${QB_BT_PORT:-6881}:6881"
+      - "${QB_BT_PORT:-6881}:6881/udp"
+    volumes:
+      - ${DATA_DIR:-./data}/qbittorrent/config:/config
+      # 镜像里默认 SavePath 是 /video，指向下载目录
+      - ${DOWNLOAD_DIR:-./downloads}:/video
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      UID: ${PUID:-1000}
+      GID: ${PGID:-1000}
+      UMASK: ${UMASK:-022}
+      QB_WEBUI_PORT: ${QB_WEBUI_PORT:-8989}
+
+  # Emby 增强镜像（破解 + 前端增强 + 海报轮播）
+  emby:
+    <<: *common
+    image: myp015/embyserver:latest
+    container_name: emby
+    ports:
+      - "${EMBY_PORT:-8096}:8096"
+    volumes:
+      - ${DATA_DIR:-./data}/emby/config:/config
+      # 媒体库根目录，多个库就再挂 /mnt/share2、/mnt/share3
+      - ${MEDIA_DIR:-./media}:/mnt/share1
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      UID: ${PUID:-1000}
+      GID: ${PGID:-1000}
+      # 首页海报轮播开关，0 关闭
+      EMBY_SWIPER: ${EMBY_SWIPER:-1}
+
+  # 只读目录文件站（nginx + fancyindex 中文主题）
+  nginx-fancyindex:
+    <<: *common
+    image: myp015/nginx-fancyindex:latest
+    container_name: nginx-file
+    ports:
+      - "${FANCYINDEX_PORT:-6008}:80"
+    volumes:
+      # 站点根固定为 /www，只读挂载
+      - ${WWW_DIR:-./www}:/www:ro
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      FANCYINDEX_ANTI_HOTLINK: "${FANCYINDEX_ANTI_HOTLINK:-off}"
+      FANCYINDEX_ALLOWED_REFERERS: "${FANCYINDEX_ALLOWED_REFERERS:-example.com *.example.com}"
+
+  # NAS-Tools 运行镜像（代码在容器启动时从 gitee 拉取）
+  nas-tools:
+    <<: *common
+    image: myp015/nas-tools:latest
+    container_name: nas-tools
+    ports:
+      - "${NASTOOLS_PORT:-3000}:3000"
+    volumes:
+      - ${DATA_DIR:-./data}/nas-tools/config:/config
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PUID: ${PUID:-0}
+      PGID: ${PGID:-0}
+      UMASK: ${UMASK:-000}
+      # 设为 false 可关闭启动时自动更新
+      NASTOOL_AUTO_UPDATE: ${NASTOOL_AUTO_UPDATE:-true}
+
+  # Sun-Panel 定制导航页 + hello_favicon 图标服务
+  nav:
+    <<: *common
+    image: myp015/nav:latest
+    container_name: nav
+    ports:
+      - "${NAV_PORT:-3002}:3002"
+    volumes:
+      - ${DATA_DIR:-./data}/nav/conf:/app/conf
+      - ${DATA_DIR:-./data}/nav/uploads:/app/uploads
+      - ${DATA_DIR:-./data}/nav/database:/app/database
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+
+  # ========================= 内网穿透与代理 =========================
+
+  # frp 服务端（默认仅 bindPort = 3699，无 token）
+  frps:
+    <<: *common
+    image: myp015/frps:latest
+    container_name: frps
+    ports:
+      - "${FRPS_PORT:-3699}:3699"
+    volumes:
+      # 首次启动会在这里生成默认 frps.toml，改完重启生效
+      - ${DATA_DIR:-./data}/frps:/frp
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+
+  # frp 客户端 + 零鉴权 Web 管理页（:7070）
+  frpc:
+    <<: *common
+    image: myp015/frpc:latest
+    container_name: frpc
+    ports:
+      - "${FRPC_WEB_PORT:-7070}:7070"
+    volumes:
+      - ${DATA_DIR:-./data}/frpc:/frp
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      WEB_PORT: 7070
+    # 要反代宿主机上的服务（localIP = 127.0.0.1）时改用 host 网络：
+    # 把上面的 ports 整段注释掉，再打开下面这行
+    # network_mode: host
+
+  # 企业微信 API 代理（给 MoviePilot 等做固定出口）
+  wxchat:
+    <<: *common
+    image: myp015/wxchat:latest
+    container_name: wxchat
+    ports:
+      - "${WXCHAT_PORT:-80}:80"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}

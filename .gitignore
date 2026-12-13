@@ -2,3 +2,10 @@
 *.tar
 *.tar.gz
 *.zip
+
+# compose 部署产物（cp .env.example .env 后产生的本地配置与数据）
+.env
+data/
+downloads/
+media/
+www/

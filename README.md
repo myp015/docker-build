@@ -6,6 +6,8 @@
 
 > 为什么拆开：本仓库是公开的，Actions 分钟数不占私有额度，双架构构建很吃时间；源码放私有库只管存放，不跑任何流水线。
 
+> 部署看 [Docker Compose 部署](#docker-compose-部署)（`compose.yaml` 一键起 12 个服务），单个容器跑法见文末 [单容器运行](#单容器运行)。
+
 ## 项目一览
 
 | 项目 | 用途 | 容器端口 | 镜像 | 源码 |
@@ -78,14 +80,191 @@
 │   ├── nav.yml
 │   ├── nas-tools.yml
 │   └── wxchat.yml
+├── compose.yaml           # 12 个服务的编排文件（部署用，不参与构建）
+├── .env.example           # 端口/路径模板，复制成 .env 再改
 └── README.md
 ```
 
 源码全部在 [myp015/docker-src](https://github.com/myp015/docker-src)（私有），目录名与本仓库工作流一一对应。
 
-## 快速开始
+## Docker Compose 部署
 
-以下是各镜像的运行方式，源码目录下的 README 有更细的说明。
+`compose.yaml` 把 12 个镜像编排在一起，服务之间没有依赖，全部宿主机端口通过 `.env` 变量控制、默认值已互相错开。想全量部署就一路 `up`，只想跑其中几个就指定服务名。
+
+### 1. 前置条件
+
+需要 Docker Engine 20.10+ 和 Compose v2（命令是 `docker compose`，中间有空格，不是老版的 `docker-compose`）：
+
+```bash
+docker version --format '{{.Server.Version}}'
+docker compose version
+```
+
+| 平台 | 安装方式 |
+|---|---|
+| Debian / Ubuntu | `curl -fsSL https://get.docker.com \| sh`，然后 `sudo usermod -aG docker $USER` 重新登录 |
+| 群晖 DSM 7.2+ | 套件中心装 **Container Manager**，自带 compose；也可以 SSH 上去直接用命令行 |
+| 威联通 / 极空间 / 绿联 | 自带 Docker 应用，确认 `docker compose version` 能跑 |
+| Windows / macOS | 装 Docker Desktop，默认包含 compose |
+
+群晖上如果 `docker compose` 报 command not found，试 `docker-compose`（老版本 v1），或者先在 Container Manager 的「项目」里创建，把 `compose.yaml` 内容粘进去。
+
+### 2. 拿到文件
+
+```bash
+git clone https://github.com/myp015/docker-build.git
+cd docker-build
+cp .env.example .env
+```
+
+不用 git 的话，直接把仓库里的 `compose.yaml` 和 `.env.example` 两个文件下载到同一个目录，再把 `.env.example` 改名成 `.env`。
+
+> 私有源码库 `docker-src` 里 `DockerPilot/`、`nav/`、`nginx-fancyindex/` 也各有一个 `docker-compose.yml`，那是**本地从源码构建**用的（`build: .`），日常部署用本仓库这份即可。
+
+### 3. 建好数据目录
+
+compose 里所有容器的数据都落在 `DATA_DIR`（默认 `./data`）下。Docker 会自己建目录，但**单文件挂载必须先建文件**，否则会被建成目录导致容器起不来：
+
+```bash
+mkdir -p data/{dockerpilot/config,dockertarupdater,env-editor/config,qbittorrent/config,emby/config,nas-tools/config,nav/{conf,uploads,database},frps,frpc}
+mkdir -p data/open-copy downloads media www
+touch data/open-copy/clipboard.db
+```
+
+`data/` 是唯一需要备份的东西，`down` 掉容器不会动它。
+
+### 4. 改 `.env`
+
+```bash
+vim .env
+```
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TZ` | `Asia/Shanghai` | 所有容器的时区 |
+| `DATA_DIR` | `./data` | 容器配置/数据库的落盘根目录 |
+| `MEDIA_DIR` | `./media` | 媒体库，挂进 Emby 的 `/mnt/share1` |
+| `DOWNLOAD_DIR` | `./downloads` | qBittorrent 下载目录（镜像内 `SavePath=/video`） |
+| `WWW_DIR` | `./www` | nginx-fancyindex 的站点根，只读挂载 |
+| `PUID` / `PGID` | `1000` | 运行用户，SSH 里 `id` 查看。NAS 上填自己的，避免文件属主错乱 |
+| `UMASK` | `022` | 新建文件权限掩码 |
+| `WXCHAT_PORT` | `80` | **最容易冲突的一个**，宿主 80 被占就改（如 `8080`） |
+| `OPENCOPY_PORT` | `8001` | open-copy 宿主端口，默认避开 env-editor 的 8000 |
+| 其余 `*_PORT` | 见文件 | 全部是宿主机侧端口，容器内端口不变 |
+
+几项功能开关：
+
+- `EMBY_SWIPER=0` 关掉 Emby 首页海报轮播
+- `NASTOOL_AUTO_UPDATE=false` 关掉 NAS-Tools 启动时自动拉代码
+- `FANCYINDEX_ANTI_HOTLINK=on` 开防盗链，配合 `FANCYINDEX_ALLOWED_REFERERS` 配白名单
+- `ENVEDITOR_CONFIG` 指定要编辑的 `app.env` 所在目录（默认 `DATA_DIR/env-editor/config`）
+
+### 5. 启动
+
+```bash
+# 全部拉起
+docker compose up -d
+
+# 只看状态
+docker compose ps
+
+# 跟某个服务的日志
+docker compose logs -f frpc
+```
+
+`container_name` 已经固定（`dockerpilot`、`emby`、`nav`…），所以 `docker ps`、`docker logs emby` 都能直接用，不用加项目前缀。
+
+### 6. 只起其中几个
+
+不需要的服务有两种处理方式，效果一样：
+
+```bash
+# 方式一：按服务名起，其余不启动
+docker compose up -d nav emby qbittorrent nas-tools
+
+# 方式二：把 compose.yaml 里整段注释掉，再 up
+```
+
+只起一部分时建议带上 `--remove-orphans`，会把上次起过、这次没选的服务清掉：
+
+```bash
+docker compose up -d --remove-orphans nav emby
+```
+
+下面几组是常见搭配，可以直接抄：
+
+```bash
+# NAS 三件套
+docker compose up -d nav emby nas-tools
+# 下载 + 文件浏览
+docker compose up -d qbittorrent nginx-fancyindex
+# 内网穿透
+docker compose up -d frps frpc
+# 运维工具
+docker compose up -d dockerpilot dockertarupdater env-editor open-copy
+```
+
+### 7. 更新镜像
+
+```bash
+docker compose pull          # 拉最新镜像（不含自己构建的，全部走 Docker Hub）
+docker compose up -d         # 只重建有变化的容器
+docker image prune -f        # 清理悬空旧镜像
+```
+
+- **nas-tools** 不用 `pull`，它的代码在容器启动时从 gitee 拉，`docker compose restart nas-tools` 就是更新。
+- **emby** 更新后配置保留在 `data/emby/config`，但破解 patch 是构建期打进去的，换镜像即换版本。
+- 想固定版本就改 compose 里的 tag，例如 `myp015/embyserver:4.10.3.0`，别一直用 `latest`。
+
+### 8. 停 / 删 / 迁移
+
+| 目的 | 命令 |
+|---|---|
+| 停掉但保留容器 | `docker compose stop` |
+| 停掉并删除容器（**数据不动**） | `docker compose down` |
+| 删除容器 + 数据 | `docker compose down` 后 `rm -rf data`（谨慎） |
+| 重载改过的 `.env` | `docker compose up -d`（`restart` 不会重读 `.env`） |
+| 看展开后的最终配置 | `docker compose config` |
+
+迁移到另一台机器只需拷两样东西：
+
+```bash
+tar czf myp015-backup.tar.gz .env compose.yaml data
+```
+
+`media` / `downloads` 一般单独走硬盘拷贝。
+
+### 9. 常见问题
+
+**`Bind for 0.0.0.0:8000 failed: port is already allocated`**
+宿主端口被占。改 `.env` 里对应的 `*_PORT`，改完必须 `docker compose up -d`（不是 `restart`）。
+
+**open-copy 起来了但连不上 / `clipboard.db` 变成了目录**
+单文件挂载前文件必须存在。删掉那个目录，`touch data/open-copy/clipboard.db` 后重新 `up -d`。
+
+**DockerPilot / DockerTarUpdater 报 `permission denied` 读 docker.sock**
+非 root 用户跑 Docker 时，容器内也要有对应组权限。在服务里加：
+
+```yaml
+    group_add:
+      - ${DOCKER_GID:-999}      # SSH 里执行 stat -c '%g' /var/run/docker.sock
+```
+
+**Emby / qBittorrent 生成的文件属主是 root**
+`PUID` / `PGID` 没对上宿主用户。改 `.env` 后 `docker compose up -d --force-recreate`，再 `chown -R` 修一次已有文件。
+
+**frpc 要反代宿主机上的服务**
+容器内 `127.0.0.1` 指向容器自己。把 compose 里 frpc 的 `ports` 注释掉，打开 `network_mode: host`，管理页变成 `http://<host>:7070`。
+
+**群晖上 `docker compose` 找不到命令**
+DSM 的 Container Manager 只提供 `docker-compose`（v1），或者用「项目」功能导入 `compose.yaml`。
+
+**想改成别的项目名/容器前缀**
+`container_name` 是写死的，改 `compose.yaml` 顶部的 `name: myp015` 只影响网络与默认前缀，不影响容器名。
+
+## 单容器运行
+
+不想用 compose 就照下面单条跑，参数与 `compose.yaml` 完全对应。
 
 ### DockerPilot（Docker 可视化管理平台）
 
