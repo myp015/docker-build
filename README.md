@@ -207,7 +207,7 @@ docker compose up -d dockerpilot dockertarupdater env-editor open-copy
 ### 7. 更新镜像
 
 ```bash
-docker compose pull          # 拉最新镜像（不含自己构建的，全部走 Docker Hub）
+docker compose pull emby     # 只更新某一个（不写服务名则拉全部 12 个）
 docker compose up -d         # 只重建有变化的容器
 docker image prune -f        # 清理悬空旧镜像
 ```
