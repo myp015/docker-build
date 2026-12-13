@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500">
+  <!-- 深蓝色背景 -->
+  <rect width="500" height="500" rx="50" fill="#0d253f"/>
+  <!-- THE 文字 -->
+  <text x="50" y="150" font-family="Arial, sans-serif" font-weight="bold" font-size="90" fill="#8bddd0">THE</text>
+  <!-- MOVIE 文字 -->
+  <text x="50" y="300" font-family="Arial, sans-serif" font-weight="bold" font-size="120" fill="#8bddd0">MOVIE</text>
+  <!-- DB 文字 -->
+  <text x="250" y="430" font-family="Arial, sans-serif" font-weight="bold" font-size="120" fill="#8bddd0">DB</text>
+  <!-- 上方圆角矩形 -->
+  <rect x="250" y="80" width="180" height="80" rx="35" fill="#01b4e4"/>
+  <!-- 中间圆形 -->
+  <circle cx="198" cy="258" r="40" fill="#8bddd0"/>
+  <!-- 底部圆角矩形 -->
+  <rect x="50" y="350" width="180" height="80" rx="35" fill="#01b4e4"/>
+</svg>

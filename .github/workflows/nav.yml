@@ -1,0 +1,66 @@
+name: nav
+
+# Sun-Panel 定制版导航页（前端 Vue + Go 服务 + hello_favicon）
+#   源码：nav/
+#   产物：myp015/nav:latest 与 :<前端版本号>（amd64 + arm64）
+#   arm64 走 QEMU 跑 go build，耗时明显长于 amd64
+
+on:
+  push:
+    paths:
+      - 'nav/**'
+      - '.github/workflows/nav.yml'
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: myp015/nav
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # service/assets/version 内容形如 "10|1.3.0"
+      - name: Detect version
+        id: version
+        run: |
+          VERSION="$(awk -F'|' '{print $2}' nav/service/assets/version | tr -d '[:space:]')"
+          [ -n "$VERSION" ] || VERSION="latest"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE_NAME}:latest"
+            [ "$VERSION" != "latest" ] && echo "${IMAGE_NAME}:${VERSION}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "前端版本: $VERSION"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          # 仓库统一用 DOCKER_USERNAME/DOCKER_PASSWORD，兼容其他项目沿用的 DOCKERHUB_* 命名
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./nav
+          file: ./nav/Dockerfile
+          platforms: |
+            linux/amd64
+            linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.version.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/myp015/docker-build
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}

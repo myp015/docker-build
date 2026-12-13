@@ -1,6 +1,6 @@
 # docker-build
 
-自用 Docker 镜像合集：每个子项目都是「源码 + Dockerfile + GitHub Actions」，改动推送后自动构建并发布到 Docker Hub 的 `nobody114` 命名空间，默认 `linux/amd64` + `linux/arm64` 双架构。
+自用 Docker 镜像合集：每个子项目都是「源码 + Dockerfile + GitHub Actions」，改动推送后自动构建并发布到 Docker Hub，默认 `linux/amd64` + `linux/arm64` 双架构。镜像名前缀分两组：自有工具用 `nobody114/`，从独立仓库并入的 Emby / nav / NAS-Tools 沿用 `myp015/`。
 
 ## 项目一览
 
@@ -12,6 +12,9 @@
 | [qBittorrent](qBittorrent/) | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` |
 | [env-editor](env-editor/) | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` |
 | [open-copy](open-copy/) | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` |
+| [emby](emby/) | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` |
+| [nav](nav/) | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` |
+| [nas-tools](nas-tools/) | NAS-Tools 运行镜像（依赖预装，启动时从 gitee 拉代码） | `3000` | `myp015/nas-tools` |
 
 ## 快速开始
 
@@ -110,6 +113,59 @@ docker run -d \
 
 打开 `http://<host>:8000`，多设备共享文本，停止输入 3 秒自动保存。数据库 `clipboard.db` 默认写在容器根目录，挂载出来才能持久化。
 
+### emby（Emby 增强镜像）
+
+基于官方 `emby/embyserver`，构建期 patch DLL / JS / HTML / Web.dll，加上前端增强（破解注册注入、外部播放器、首页海报轮播）与启动触发链。
+
+```bash
+docker run -d \
+  --name emby \
+  --restart unless-stopped \
+  -p 8096:8096 \
+  -e UID=1000 \
+  -e GID=1000 \
+  -v ./emby/config:/config \
+  -v /path/to/media:/mnt/share1 \
+  myp015/embyserver:latest
+```
+
+打开 `http://<host>:8096`。首页海报轮播可用 `/config/config/ext.sh` 里的 `EMBY_SWIPER=0` 关闭（或环境变量 `-e EMBY_SWIPER=0`）。基础版本由工作流输入 `emby_version` 控制（默认 `latest` 自动探测版本号）。详见 [emby/README.md](emby/README.md)。
+
+### nav（Sun-Panel 定制版）
+
+前端 Vue + Go 服务 + hello_favicon 图标服务，由 supervisord 同时托管。
+
+```bash
+docker run -d \
+  --name nav \
+  --restart unless-stopped \
+  -p 3002:3002 \
+  -v ./nav/conf:/app/conf \
+  -v ./nav/uploads:/app/uploads \
+  -v ./nav/database:/app/database \
+  myp015/nav:latest
+```
+
+打开 `http://<host>:3002`。
+
+### nas-tools
+
+镜像只含运行时（Alpine + s6 + Python 依赖），**代码在容器启动时从 gitee 拉取**并自动更新，所以仓库里只放构建所需的 `docker/`、`requirements.txt`、`package_list.txt`、`version.py`。
+
+```bash
+docker run -d \
+  --name nas-tools \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e PUID=0 \
+  -e PGID=0 \
+  -e UMASK=000 \
+  -v ./nas-tools/config:/config \
+  myp015/nas-tools:latest
+```
+
+打开 `http://<host>:3000`。设置 `NASTOOL_AUTO_UPDATE=false` 可关闭启动时的自动更新。
+
 ## 自动构建
 
 | 工作流 | 触发条件 | 产出 |
@@ -120,16 +176,22 @@ docker run -d \
 | `qBittorrent.yml` | 推送 `qBittorrent/Dockerfile`、`qBittorrent/root/**` | `:latest`、`:版本号` |
 | `env-editor.yml` | 推送 `env-editor/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
 | `open-copy.yml` | 推送 `open-copy/**` | `:latest`、`:BUILD_DATE`、`:python-X.Y` |
+| `emby.yml` | 推送 `emby/**`，或手动指定官方版本 | `myp015/embyserver:latest`、`:官方版本号` |
+| `nav.yml` | 推送 `nav/**` | `myp015/nav:latest`、`:前端版本号` |
+| `nas-tools.yml` | 推送 `nas-tools/**` | `myp015/nas-tools:latest`、`:APP_VERSION` |
 
 - DockerPilot 是前后端分离项目，工作流会先在 CI 里 `cd DockerPilot/web && npm install && npm run build` 生成 `web/dist` 再构建镜像（`Dockerfile` 依赖 `COPY web/dist/`）。
-- 需要的仓库 Secrets：`DOCKER_USERNAME`、`DOCKER_PASSWORD`。
-- 除 DockerPilot 外的五个工作流都带 `workflow_dispatch`，也可在 Actions 页面手动触发。
+- `emby.yml` 会用 `dotnet publish` 重新编译 `emby/tools/emby-patch2` 到 `patcher-bin/`，再基于官方 `emby/embyserver` 构建；patcher 在 `$BUILDPLATFORM` 上原生执行，跨架构不需要 QEMU。
+- `nas-tools.yml` 构建前把 `package_list.txt`、`requirements.txt` 复制进 `nas-tools/docker/`，再以该目录为构建上下文（`Dockerfile` 的 `COPY` 路径按此设计）。
+- nav / nas-tools / emby 的 arm64 构建会走 QEMU（nav 的 go 编译最明显），首次完整构建大约 10–20 分钟。
+- 需要的仓库 Secrets：`DOCKER_USERNAME`、`DOCKER_PASSWORD`（新工作流同时兼容 `DOCKERHUB_USERNAME` / `DOCKERHUB_PASSWORD`）。
+- 除 DockerPilot 外的八个工作流都带 `workflow_dispatch`，也可在 Actions 页面手动触发。
 
 ## 目录结构
 
 ```
 .
-├── .github/workflows/     # 6 个项目各一个构建流水线
+├── .github/workflows/     # 9 个项目各一个构建流水线
 ├── DockerPilot/           # FastAPI + Vue3 管理平台
 │   ├── app/              # 后端（api / core / db / models）
 │   ├── web/              # 前端（Vue 3 + Ant Design Vue + Vite）
@@ -139,9 +201,12 @@ docker run -d \
 ├── nginx-fancyindex/      # nginx + flat 主题 + file.conf
 ├── qBittorrent/           # 自编译 EE 版，含 libtorrent 构建
 ├── env-editor/            # Flask，app.env 编辑器
-└── open-copy/             # Flask + Socket.IO 共享剪贴板
+├── open-copy/             # Flask + Socket.IO 共享剪贴板
+├── emby/                  # 官方 base + patcher-bin 破解 + emby/ 前端增强与触发链
+├── nav/                   # Sun-Panel 定制版（Vue + Go + hello_favicon）
+└── nas-tools/             # 仅构建所需：docker/ + requirements.txt + package_list.txt + version.py
 ```
 
 ## 致谢
 
-`qBittorrent` 参考 [gshang2017/docker](https://github.com/gshang2017/docker)，`nginx-fancyindex` 基于 [shiharuharu/docker-nginx-fancyindex](https://github.com/shiharuharu/docker-nginx-fancyindex) 与 [alehaa/nginx-fancyindex-flat-theme](https://github.com/alehaa/nginx-fancyindex-flat-theme)。
+`qBittorrent` 参考 [gshang2017/docker](https://github.com/gshang2017/docker)，`nginx-fancyindex` 基于 [shiharuharu/docker-nginx-fancyindex](https://github.com/shiharuharu/docker-nginx-fancyindex) 与 [alehaa/nginx-fancyindex-flat-theme](https://github.com/alehaa/nginx-fancyindex-flat-theme)，Emby 破解方案参考 [amilys/embyserver](https://hub.docker.com/r/amilys/embyserver)，`nav` 基于 [Sun-Panel](https://github.com/hslr-s/sun-panel)。

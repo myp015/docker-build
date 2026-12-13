@@ -1,0 +1,37 @@
+# 构建中间产物（CI 会重新 publish，本地保留）
+tools/*/bin/
+tools/*/obj/
+webtool-out/
+patcher-bin-out/
+
+# 归档/临时（保留本地，不上传 Git）
+archive/
+
+# OS
+.DS_Store
+
+# 运行时验证/调试产物（不入库）
+_boot*.py
+_boot_result*.md
+_check*.py
+_check*.md
+_dbg_*
+_debug*
+_verify*.py
+_verify*.md
+_runtime*
+_build_test_sh.py
+_final_check.py
+_find*.py
+_git*.py
+_push*.py
+_cmp*.py
+_cmp*.md
+_build_test*.py
+_debug*.py
+_final*.py
+_final*.md
+_boot_verify*
+_verify_final*
+_verify_work
+_verify_*

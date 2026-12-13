@@ -1,0 +1,56 @@
+#!/command/with-contenv sh
+
+# ===================================================================
+# EmbyServer 启动服务（复刻 amilys /etc/services.d/emby-server/run + 修复）
+# 每次容器启动：
+#   1) 确保 /config/config 存在（首次挂载空 /config 卷时没有！）
+#   2) 执行 /etc/regoff.sh（写 mb.lic + hosts 伪 mb3admin + 注册配置）
+#   3) 执行 /etc/ext.sh（复制 amilys 开关机制：读 /config/config/ext.sh，
+#      生成 ext-flags.json → 前端按开关决定是否注入首页海报轮播）
+#   4) 启动 /system/EmbyServer（处理 PUID/PGID/UMASK/dri）
+# ===================================================================
+
+# ★ 修复：首次运行时 /config/config 目录不存在（空 /config 卷）
+mkdir -p /config/config
+
+/etc/regoff.sh
+
+[ -x /etc/ext.sh ] && /etc/ext.sh
+
+[ -n "$PUID" ] && UID="$PUID"
+[ -n "$PGID" ] && GID="$PGID"
+UID="${UID:-0}"
+GID="${GID:-0}"
+[ -n "$UMASK" ] && umask "$UMASK"
+
+if [ "$(ls -nd /config | tr -s '[:space:]' | cut -d' ' -f3)" -ne "$UID" ] || [ "$(ls -nd /config | tr -s '[:space:]' | cut -d' ' -f4)" -ne "$GID" ]; then
+  chown "$UID":"$GID" -R /config
+else
+  chown "$UID":"$GID" /config/config/mb.lic /config/config/ext.sh /config/plugins/configurations/57556c0b1664038946abc87649b9efd8 2>/dev/null || true
+fi
+
+for d in $(find /dev/dri -type c 2>/dev/null); do
+  gid=$(stat -c %g "${d}")
+  [ -z "${GIDLIST}" ] && GIDLIST=${gid} || GIDLIST="${GIDLIST},${gid}"
+done
+
+export UID GID GIDLIST
+
+if uname -a | grep -qi synology || [ "$IGNORE_VAAPI_ENABLED_FLAG" = "true" ]; then
+  exec s6-applyuidgid -U /system/EmbyServer \
+      -programdata /config \
+      -ffdetect /bin/ffdetect \
+      -ffmpeg /bin/ffmpeg \
+      -ffprobe /bin/ffprobe \
+      -ignore_vaapi_enabled_flag \
+      -restartexitcode 3
+else
+  exec s6-applyuidgid -U /system/EmbyServer \
+      -programdata /config \
+      -ffdetect /bin/ffdetect \
+      -ffmpeg /bin/ffmpeg \
+      -ffprobe /bin/ffprobe \
+      -restartexitcode 3
+fi
+
+# vim: ts=2 sw=2 et:

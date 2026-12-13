@@ -1,0 +1,87 @@
+name: emby
+
+# Emby 增强镜像：官方 emby/embyserver + 构建期 patch（DLL IL / JS / HTML / Web.dll）
+#   源码：emby/          （Dockerfile + 前端增强 + 触发链 + patcher 源码）
+#   产物：myp015/embyserver:<官方版本> 与 :latest（amd64 + arm64）
+#   patcher 用 $BUILDPLATFORM 原生架构运行，跨平台构建不落 QEMU
+
+on:
+  push:
+    paths:
+      - 'emby/Dockerfile'
+      - 'emby/emby/**'
+      - 'emby/patcher-bin/**'
+      - 'emby/tools/emby-patch2/**'
+      - 'emby/scripts/**'
+      - '.github/workflows/emby.yml'
+  workflow_dispatch:
+    inputs:
+      emby_version:
+        description: '官方 Emby 基础版本（latest 自动探测版本号，也可填 4.9.5.0）'
+        required: false
+        default: 'latest'
+        type: string
+
+env:
+  IMAGE_NAME: myp015/embyserver
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # 仓库里虽有预编译 patcher-bin，CI 仍按源码重新发布，保证与 tools/ 一致
+      - name: Publish EmbyPatch2
+        run: dotnet publish emby/tools/emby-patch2 -c Release -o emby/patcher-bin --nologo
+
+      - name: Detect version
+        id: version
+        run: |
+          INPUT_VERSION="${{ inputs.emby_version || 'latest' }}"
+          VERSION="$(bash emby/scripts/detect-version.sh "$INPUT_VERSION")"
+          echo "base_tag=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE_NAME}:latest"
+            [ "$VERSION" != "latest" ] && echo "${IMAGE_NAME}:${VERSION}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "官方基础: $INPUT_VERSION → 输出 tag: $VERSION"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          # 仓库统一用 DOCKER_USERNAME/DOCKER_PASSWORD，兼容其他项目沿用的 DOCKERHUB_* 命名
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./emby
+          file: ./emby/Dockerfile
+          platforms: |
+            linux/amd64
+            linux/arm64
+          build-args: |
+            EMBY_VERSION=${{ steps.version.outputs.base_tag }}
+          push: true
+          provenance: false
+          tags: ${{ steps.version.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/myp015/docker-build
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
