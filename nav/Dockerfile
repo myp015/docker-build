@@ -1,5 +1,7 @@
 # 构建前端
-FROM node AS web_image
+# 固定在 BUILDPLATFORM（runner 原生架构）上跑 node：前端产物与目标架构无关，
+# 而 node/V8 在 QEMU 模拟的 arm64 下会 SIGILL（exit 132）导致 pnpm install 崩溃
+FROM --platform=$BUILDPLATFORM node:20 AS web_image
 
 # 官方源
 RUN npm config set registry https://registry.npmjs.org/
@@ -19,7 +21,8 @@ COPY . /build
 RUN pnpm run build
 
 # 构建hello_favicon服务
-FROM golang:1.23.7-alpine3.20 AS hello_favicon_builder
+FROM --platform=$BUILDPLATFORM golang:1.23.7-alpine3.20 AS hello_favicon_builder
+ARG TARGETARCH
 
 WORKDIR /app
 
@@ -29,11 +32,12 @@ COPY hello_favicon/ .
 # 安装CA证书、构建二进制文件
 RUN apk add --no-cache ca-certificates upx && \
     go mod download && \
-    CGO_ENABLED=0 go build -ldflags="-s -w" -o /app/hello_favicon_main . && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -ldflags="-s -w" -o /app/hello_favicon_main . && \
     upx --best --lzma /app/hello_favicon_main
 
 # 构建sun-panel服务
-FROM golang:1.21-alpine3.18 as sun_panel_builder
+FROM --platform=$BUILDPLATFORM golang:1.21-alpine3.18 as sun_panel_builder
+ARG TARGETARCH
 
 WORKDIR /build
 
@@ -46,7 +50,7 @@ RUN go env -w GO111MODULE=on && \
     go install -a -v github.com/go-bindata/go-bindata/...@latest && \
     go install -a -v github.com/elazarl/go-bindata-assetfs/...@latest && \
     go-bindata-assetfs -o=assets/bindata.go -pkg=assets assets/... && \
-    go build -o sun-panel --ldflags="-X sun-panel/global.RUNCODE=release -X sun-panel/global.ISDOCKER=docker" main.go
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o sun-panel --ldflags="-X sun-panel/global.RUNCODE=release -X sun-panel/global.ISDOCKER=docker" main.go
 
 # 最终运行镜像
 FROM alpine:latest
