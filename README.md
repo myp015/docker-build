@@ -15,8 +15,8 @@
 | nginx-fancyindex | 只读目录文件站：nginx + fancyindex 中文主题，支持防盗链白名单 | `80` | `myp015/nginx-fancyindex` | [src](https://github.com/myp015/docker-src/tree/main/nginx-fancyindex) |
 | qBittorrent | 自编译 qBittorrent + Enhanced Edition | `8989` / `6881` | `nobody114/qbittorrent` | [src](https://github.com/myp015/docker-src/tree/main/qBittorrent) |
 | env-editor | `app.env` 配置文件的 Web 编辑器（带中文说明） | `8000` | `nobody114/env-editor` | [src](https://github.com/myp015/docker-src/tree/main/env-editor) |
-| frps | frp 内网穿透服务端（官方二进制，构建时实时取最新版） | `7000` / `7500` / `80` / `443` | `myp015/frps` | [src](https://github.com/myp015/docker-src/tree/main/frps) |
-| frpc | frp 内网穿透客户端（官方二进制，构建时实时取最新版） | 无（出站） | `myp015/frpc` | [src](https://github.com/myp015/docker-src/tree/main/frpc) |
+| frps | frp 内网穿透服务端（官方二进制，实时取最新版；默认仅 `bindPort = 3699`） | `3699` | `myp015/frps` | [src](https://github.com/myp015/docker-src/tree/main/frps) |
+| frpc | frp 客户端 + 零鉴权 Web 管理页（浏览器改配置/增删隧道/看日志） | `7070` | `myp015/frpc` | [src](https://github.com/myp015/docker-src/tree/main/frpc) |
 | open-copy | 局域网共享剪贴板（Flask + Socket.IO + SQLite） | `8000` | `nobody114/open-copy` | [src](https://github.com/myp015/docker-src/tree/main/open-copy) |
 | emby | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` | [src](https://github.com/myp015/docker-src/tree/main/emby) |
 | nav | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` | [src](https://github.com/myp015/docker-src/tree/main/nav) |
@@ -52,7 +52,8 @@
 - **nav** 前端与两个 go 阶段固定 `--platform=$BUILDPLATFORM`，用 `GOOS/GOARCH=$TARGETARCH` 交叉编译，arm64 不经 QEMU（否则 node/V8 会 SIGILL）。
 - **nas-tools** 构建前把 `package_list.txt`、`requirements.txt` 复制进 `src/nas-tools/docker/`，再以该目录为上下文。
 - **nginx-fancyindex** 先构建 amd64 的 `:smoke` 镜像跑 `tests/smoke.sh`（版本、目录列表、主题资源、防盗链开关），通过后才推双架构。
-- **frp** 不锁版本：触发时用 `curl` 跟随 `fatedier/frp` 的 `releases/latest` 解析版本号，作为 `FRP_VERSION` 传给 Dockerfile（`frps`、`frpc` 两个 job 并行）。需要复现旧镜像时在 `frp_version` 输入框填 `x.y.z`。两个目录只留 `Dockerfile` + 默认 `toml`，二进制按 `TARGETARCH` 从官方 release 下载。
+- **frp** 不锁版本：触发时用 `curl` 跟随 `fatedier/frp` 的 `releases/latest` 解析版本号，作为 `FRP_VERSION` 传给 Dockerfile（`frps`、`frpc` 两个 job 并行）。需要复现旧镜像时在 `frp_version` 输入框填 `x.y.z`。两个目录只留运行必需文件，二进制按 `TARGETARCH` 从官方 release 下载。
+- **frpc** 带零鉴权 Web 管理页，流水线先构建 amd64 的 `:smoke` 镜像跑 `src/frpc/tests/smoke.sh`（页面可达、默认配置由 entrypoint 生成、保存后配置落盘、非法输入返回 400），通过后才推双架构。
 
 ## 必需的 Secrets
 
@@ -239,32 +240,50 @@ docker run -d \
 
 ### frps（内网穿透服务端）
 
-镜像里是从 `fatedier/frp` 官方 release 取的原版二进制，`/frp` 里带一份默认 `frps.toml`。挂载 `/frp` 后以宿主配置为准。
+镜像里是从 `fatedier/frp` 官方 release 取的原版二进制，`/frp` 里带一份极简 `frps.toml`（只有 `bindPort = 3699`，取自 [jackloves111/frps](https://github.com/jackloves111/frps) 模板）。
 
 ```bash
 docker run -d \
   --name frps \
   --restart unless-stopped \
-  --network host \
+  -p 3699:3699 \
   -v ./frps:/frp \
   myp015/frps:latest
 ```
 
-先跑一次生成 `./frps/frps.toml`，改掉 `auth.token`、`webServer.password` 后再重启。`--network host` 是为了让 vhost 的 80/443、7000、7500 以及 `allowPorts` 保留端口（10001-50000）都能直通；不用 host 模式就逐个 `-p` 映射，并同步调整 toml 里的端口。Web 面板默认 `http://<host>:7500`（admin/admin）。
+隧道走 TCP `remotePort` 转发时只需要 3699 一个端口。要加鉴权就在 `./frps/frps.toml` 里补：
 
-### frpc（内网穿透客户端）
+```toml
+bindPort = 3699
+auth.method = "token"
+auth.token = "换成你的密码"
+```
+
+要按域名反代再加 `vhostHTTPPort = 80` / `vhostHTTPSPort = 443` 并映射对应端口，或直接 `--network host`。**默认配置没有 token，公网部署前务必补上。**
+
+### frpc（客户端 + Web 管理界面）
 
 ```bash
 docker run -d \
   --name frpc \
   --restart unless-stopped \
+  -p 7070:7070 \
   -v ./frpc:/frp \
   myp015/frpc:latest
 ```
 
-`./frpc/frpc.toml` 里填 `serverAddr` / `serverPort` / `auth.token` 与 `[[proxies]]` 条目；改完 `docker restart frpc` 生效。frpc 自身不监听端口，需要 host 网络时再加 `--network host`（反代本机服务会用到 `127.0.0.1`）。
+浏览器打开 `http://<host>:7070`：
 
-> 两个镜像 tag 与二进制版本一致（`:latest` 跟 `:v0.70.0` 这类），`docker inspect` 里的 `org.opencontainers.image.version` 可查实际版本。
+- 顶部三格填 **服务端地址 / 端口 / Token**（服务端没开 token 就留空）
+- 隧道卡片逐条增删：`tcp`/`udp` 填远程端口，`http`/`https` 填自定义域名
+- 「保存并重启」写回 `/frp/frpc.toml` 并让 supervisord 重启 frpc
+- 右下「查看日志」看最近 120 行 frpc 输出
+
+首次启动若 `/frp` 为空，会用内置模板生成 `frpc.toml`（`serverAddr = 127.0.0.1`，记得改）。反代本机服务时用 `--network host`，`localIP` 填 `127.0.0.1` 才能通。
+
+> **管理页没有任何登录认证**，只适合局域网/内网使用，不要把 7070 映射到公网。
+
+> 两个镜像 tag 与二进制版本一致（`:latest` 跟 `:v0.72.1` 这类），`docker inspect` 里的 `org.opencontainers.image.version` 可查实际版本。
 
 ### wxchat（企业微信代理）
 
@@ -282,4 +301,4 @@ docker run -d \
 
 ## 致谢
 
-`qBittorrent` 参考 [gshang2017/docker](https://github.com/gshang2017/docker)，`nginx-fancyindex` 基于 [shiharuharu/docker-nginx-fancyindex](https://github.com/shiharuharu/docker-nginx-fancyindex) 与 [alehaa/nginx-fancyindex-flat-theme](https://github.com/alehaa/nginx-fancyindex-flat-theme)，Emby 破解方案参考 [amilys/embyserver](https://hub.docker.com/r/amilys/embyserver)，`nav` 基于 [Sun-Panel](https://github.com/hslr-s/sun-panel)，`frps`/`frpc` 的镜像布局参考 [stilleshan/frps](https://github.com/stilleshan/frps) 与 [stilleshan/frpc](https://github.com/stilleshan/frpc)（二进制来自 [fatedier/frp](https://github.com/fatedier/frp)），`wxchat` 来自 [DDS-Derek/wxchat-Docker](https://github.com/DDS-Derek/wxchat-Docker)。
+`qBittorrent` 参考 [gshang2017/docker](https://github.com/gshang2017/docker)，`nginx-fancyindex` 基于 [shiharuharu/docker-nginx-fancyindex](https://github.com/shiharuharu/docker-nginx-fancyindex) 与 [alehaa/nginx-fancyindex-flat-theme](https://github.com/alehaa/nginx-fancyindex-flat-theme)，Emby 破解方案参考 [amilys/embyserver](https://hub.docker.com/r/amilys/embyserver)，`nav` 基于 [Sun-Panel](https://github.com/hslr-s/sun-panel)，`frps`/`frpc` 的镜像布局参考 [stilleshan/frps](https://github.com/stilleshan/frps) 与 [stilleshan/frpc](https://github.com/stilleshan/frpc)（二进制来自 [fatedier/frp](https://github.com/fatedier/frp)），frps 默认配置模板与 frpc 的 Web 管理思路参考 [jackloves111/frps](https://github.com/jackloves111/frps)、[jackloves111/frpc](https://github.com/jackloves111/frpc)，`wxchat` 来自 [DDS-Derek/wxchat-Docker](https://github.com/DDS-Derek/wxchat-Docker)。

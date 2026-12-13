@@ -65,6 +65,23 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
 
+      # frpc 带 Web 管理界面，先构建单架构镜像跑冒烟测试，通过后再推双架构
+      - name: Build smoke image (frpc)
+        if: matrix.component == 'frpc'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./src/frpc
+          file: ./src/frpc/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: myp015/frpc:smoke
+          build-args: |
+            FRP_VERSION=${{ steps.ver.outputs.version }}
+
+      - name: Run smoke test (frpc)
+        if: matrix.component == 'frpc'
+        run: sh src/frpc/tests/smoke.sh myp015/frpc:smoke
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
