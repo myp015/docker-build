@@ -1,0 +1,23 @@
+# frps —— frp 内网穿透服务端（官方二进制，默认仅 bindPort = 3699，无 token）
+# 启动：docker compose -f frps.yaml up -d
+# 首次启动会在 ../data/frps 下生成 frps.toml，改完重启生效
+# 公网部署前务必在 frps.toml 里补 auth.token
+
+name: myp015-frps
+
+services:
+  frps:
+    image: myp015/frps:latest
+    container_name: frps
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "3699:3699"
+    volumes:
+      - ../data/frps:/frp
+    environment:
+      TZ: Asia/Shanghai

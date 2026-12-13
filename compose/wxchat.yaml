@@ -1,0 +1,21 @@
+# wxchat —— 企业微信 API 代理（给 MoviePilot 等做固定出口）
+# 启动：docker compose -f wxchat.yaml up -d
+# 访问：http://<宿主机IP> 显示「微信代理搭建成功」即就绪
+# 注意：宿主 80 端口最容易冲突，被占就改成 "8080:80"
+
+name: myp015-wxchat
+
+services:
+  wxchat:
+    image: myp015/wxchat:latest
+    container_name: wxchat
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "80:80"
+    environment:
+      TZ: Asia/Shanghai

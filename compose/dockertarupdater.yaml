@@ -1,0 +1,23 @@
+# DockerTarUpdater —— 从自定义 URL 下载 tar 镜像，自动重建并升级运行中的容器
+# 启动：docker compose -f dockertarupdater.yaml up -d
+# 访问：http://<宿主机IP>:3006
+
+name: myp015-dockertarupdater
+
+services:
+  dockertarupdater:
+    image: myp015/dockertarupdater:latest
+    container_name: dockertarupdater
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "3006:3006"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../data/dockertarupdater:/config
+    environment:
+      TZ: Asia/Shanghai

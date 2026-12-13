@@ -3,7 +3,7 @@
 *.tar.gz
 *.zip
 
-# compose 部署产物（cp .env.example .env 后产生的本地配置与数据）
+# compose 部署产物（compose/*.yaml 里的 ../data、../downloads 等相对路径落在这里）
 .env
 data/
 downloads/

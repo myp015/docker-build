@@ -1,0 +1,26 @@
+# open-copy —— 局域网共享剪贴板（Flask + Socket.IO + SQLite）
+# 启动：docker compose -f open-copy.yaml up -d
+# 访问：http://<宿主机IP>:8001
+# 首次启动前必须先建好空文件，否则 Docker 会把 clipboard.db 建成目录：
+#   mkdir -p ../data/open-copy && touch ../data/open-copy/clipboard.db
+
+name: myp015-open-copy
+
+services:
+  open-copy:
+    image: myp015/open-copy:latest
+    container_name: open-copy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      # 容器内固定 8000，宿主用 8001 避开 env-editor
+      - "8001:8000"
+    volumes:
+      # 单文件挂载：宿主文件必须先存在
+      - ../data/open-copy/clipboard.db:/clipboard.db
+    environment:
+      TZ: Asia/Shanghai

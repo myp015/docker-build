@@ -1,0 +1,24 @@
+# nav —— Sun-Panel 定制导航页 + hello_favicon 图标服务
+# 启动：docker compose -f nav.yaml up -d
+# 访问：http://<宿主机IP>:3002
+
+name: myp015-nav
+
+services:
+  nav:
+    image: myp015/nav:latest
+    container_name: nav
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "3002:3002"
+    volumes:
+      - ../data/nav/conf:/app/conf
+      - ../data/nav/uploads:/app/uploads
+      - ../data/nav/database:/app/database
+    environment:
+      TZ: Asia/Shanghai

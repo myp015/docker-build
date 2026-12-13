@@ -1,0 +1,26 @@
+# nginx-fancyindex —— 只读目录文件站（nginx + fancyindex 中文主题）
+# 启动：docker compose -f nginx-fancyindex.yaml up -d
+# 访问：http://<宿主机IP>:6008
+
+name: myp015-nginx-fancyindex
+
+services:
+  nginx-fancyindex:
+    image: myp015/nginx-fancyindex:latest
+    container_name: nginx-file
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "6008:80"
+    volumes:
+      # 站点根固定为容器内 /www，只读挂载；左边换成真实目录
+      - ../www:/www:ro
+    environment:
+      TZ: Asia/Shanghai
+      # 防盗链：off / on；on 时白名单必须写成合法域名，否则容器启动即失败
+      FANCYINDEX_ANTI_HOTLINK: "off"
+      FANCYINDEX_ALLOWED_REFERERS: "example.com *.example.com"

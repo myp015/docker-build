@@ -1,0 +1,28 @@
+# emby —— Emby 增强镜像（破解 + 前端增强 + 首页海报轮播）
+# 启动：docker compose -f emby.yaml up -d
+# 访问：http://<宿主机IP>:8096
+
+name: myp015-emby
+
+services:
+  emby:
+    image: myp015/embyserver:latest
+    container_name: emby
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "8096:8096"
+    volumes:
+      - ../data/emby/config:/config
+      # 媒体库根目录，左边换成真实媒体路径；多库再加 /mnt/share2、/mnt/share3
+      - ../media:/mnt/share1
+    environment:
+      TZ: Asia/Shanghai
+      UID: 1000
+      GID: 1000
+      # 首页海报轮播开关，0 关闭
+      EMBY_SWIPER: 1

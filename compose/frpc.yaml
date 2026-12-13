@@ -1,0 +1,27 @@
+# frpc —— frp 客户端 + 零鉴权 Web 管理页
+# 启动：docker compose -f frpc.yaml up -d
+# 管理页：http://<宿主机IP>:7070（无登录认证，别映射到公网）
+# 首次启动若 ../data/frpc 为空，会用内置模板生成 frpc.toml（serverAddr = 127.0.0.1，记得改）
+
+name: myp015-frpc
+
+services:
+  frpc:
+    image: myp015/frpc:latest
+    container_name: frpc
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "7070:7070"
+    volumes:
+      - ../data/frpc:/frp
+    environment:
+      TZ: Asia/Shanghai
+      WEB_PORT: 7070
+    # 要反代宿主机上的服务（localIP = 127.0.0.1）时改用 host 网络：
+    # 把上面的 ports 整段注释掉，再打开下面这行
+    # network_mode: host

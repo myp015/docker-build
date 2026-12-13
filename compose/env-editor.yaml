@@ -1,0 +1,24 @@
+# env-editor —— app.env 配置文件的 Web 编辑器
+# 启动：docker compose -f env-editor.yaml up -d
+# 访问：http://<宿主机IP>:8000
+
+name: myp015-env-editor
+
+services:
+  env-editor:
+    image: myp015/env-editor:latest
+    container_name: env-editor
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "8000:8000"
+    volumes:
+      # 这里是「要编辑的 app.env 所在目录」，不是程序目录；换目标就改左边
+      - ../data/env-editor/config:/config
+    environment:
+      TZ: Asia/Shanghai
+      ENV_ROOT: /config

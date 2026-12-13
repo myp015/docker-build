@@ -1,0 +1,32 @@
+# qBittorrent —— 自编译 qBittorrent + Enhanced Edition
+# 启动：docker compose -f qbittorrent.yaml up -d
+# 访问：http://<宿主机IP>:8989   默认账号 admin / Abcd.1234（仅首次初始化写入）
+# 注意：镜像已关闭 CSRF/HostHeader 校验，暴露公网前务必改密码
+
+name: myp015-qbittorrent
+
+services:
+  qbittorrent:
+    image: myp015/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "8989:8989"
+      # BT 监听端口：宿主改端口时容器内仍是 6881，靠映射对齐
+      - "6881:6881"
+      - "6881:6881/udp"
+    volumes:
+      - ../data/qbittorrent/config:/config
+      # 镜像内默认下载路径是 /video，左边换成真实的下载盘
+      - ../downloads:/video
+    environment:
+      TZ: Asia/Shanghai
+      UID: 1000
+      GID: 1000
+      UMASK: "022"
+      QB_WEBUI_PORT: 8989
