@@ -1,22 +1,7 @@
-# 本仓库只放工作流，源码在私有库 myp015/docker-src
+# 本仓库只放工作流，源码与部署编排在私有库 myp015/docker-src
 *.tar
 *.tar.gz
 *.zip
 
-# compose 部署产物：各服务配置目录（与 compose/ 下 yaml 同名）与 video/ 都落在仓库根
-# （compose/*.yaml 里写的是 ../<服务>、../video，相对 compose 目录解析）
-.env
-/dockerpilot/
-/dockertarupdater/
-/emby/
-/env-editor/
-/frpc/
-/frps/
-/nas-tools/
-/nav/
-/nginx-fancyindex/
-/open-copy/
-/qbittorrent/
-/transmission/
-/wxchat/
-/video/
+# workflow 运行时 checkout 出来的构建上下文，不入库
+/src/
