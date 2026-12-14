@@ -23,7 +23,7 @@
 | emby | Emby 增强镜像（官方 base + 破解 patch + 前端增强 + 海报轮播开关） | `8096` | `myp015/embyserver` | [src](https://github.com/myp015/docker-src/tree/main/emby) |
 | nav | Sun-Panel 定制版导航页（含 hello_favicon 图标服务） | `3002` | `myp015/nav` | [src](https://github.com/myp015/docker-src/tree/main/nav) |
 | nas-tools | NAS-Tools 运行镜像（依赖预装，启动时从 gitee 拉代码） | `3000` | `myp015/nas-tools` | [src](https://github.com/myp015/docker-src/tree/main/nas-tools) |
-| wxchat | 企业微信（微信代理）转发服务，纯 nginx 静态镜像 | `80` | `myp015/wxchat` | [src](https://github.com/myp015/docker-src/tree/main/wxchat) |
+| wxchat | 企业微信（微信代理）转发服务，纯 nginx 静态镜像 | `5999`→`80` | `myp015/wxchat` | [src](https://github.com/myp015/docker-src/tree/main/wxchat) |
 | transmission | `linuxserver/transmission` 的**改名镜像**（原样复制，digest 不变，见下文） | `9091` / `51413` | `myp015/transmission` | [上游](https://github.com/linuxserver/docker-transmission) |
 
 ## 怎么发一个版本
@@ -127,9 +127,9 @@
 | `compose/nav.yaml` | Sun-Panel 导航页 | `3002` | `nav-3002` |
 | `compose/frps.yaml` | frp 内网穿透服务端 | `3699` | `frps-3699` |
 | `compose/frpc.yaml` | frp 客户端 + Web 管理页 | `7070` | `frpc-7070` |
-| `compose/wxchat.yaml` | 企业微信代理 | `80` | `wxchat-80` |
+| `compose/wxchat.yaml` | 企业微信代理 | `5999`→`80` | `wxchat-5999` |
 
-**网络模式**：11 个服务用 `network_mode: host`（端口即宿主端口，没有 `ports` 映射，改端口＝改容器内监听端口变量）；只有 `open-copy`（内部固定 8000，和 env-editor 撞）和 `nginx-fancyindex`（内部固定 80，和 wxchat 撞）保留 bridge + 端口映射。
+**网络模式**：10 个服务用 `network_mode: host`（端口即宿主端口，没有 `ports` 映射，改端口＝改容器内监听端口变量）；`open-copy`（`8001`→内部 8000）、`nginx-fancyindex`（`6008`→内部 80）、`wxchat`（`5999`→内部 80）三个走 bridge + 端口映射。
 
 每份文件的 `name:` 是独立项目名（`myp015-<服务>`），单文件 `up` / `down` / `pull` 只作用于自己，不会把别的服务当 orphan 清掉。
 
@@ -202,13 +202,14 @@ vim compose/wxchat.yaml
 | 防盗链 | `compose/nginx-fancyindex.yaml` 的 `FANCYINDEX_ANTI_HOTLINK: "on"` + `FANCYINDEX_ALLOWED_REFERERS` 白名单 |
 | env-editor 要编辑的目录 | `compose/env-editor.yaml` 的 `./env-editor/config:/config` 左边 |
 
-**最容易冲突的是 `compose/wxchat.yaml` 的宿主 80**（host 网络），被群晖 Web Station 占掉就把它改成 bridge：
+**`compose/wxchat.yaml` 走 bridge，宿主 `5999` → 容器 `80`**，避开群晖 Web Station / DSM 占用的 80。想换宿主端口就改左边：
 
 ```yaml
-    # network_mode: host
     ports:
-      - "8080:80"
+      - "5999:80"      # 左边可改，右边是容器内端口，别动
 ```
+
+宿主 80 确实空着、又不想让业务侧带端口号，才改成 `"80:80"`。
 
 > 所有 `./` 都相对 `compose/` 目录解析（compose 以编排文件所在目录为项目目录），所以在仓库根还是 `compose/` 里执行结果一致。NAS 上想更直观可以直接写绝对路径（如 `/volume1/docker/emby`）。
 
@@ -291,7 +292,7 @@ tar czf myp015-backup.tar.gz compose
 ### 9. 常见问题
 
 **`Bind for 0.0.0.0:8989 failed: port is already allocated`**
-端口被宿主机其他程序占了。host 网络的 11 个服务改的是容器内监听变量（`QB_WEBUI_PORT`、`APP_PORT`、`WEB_PORT`），bridge 的两个（open-copy、nginx-fancyindex）改 `ports:` 左边。`netstat -tlnp | grep <端口>` 先找出占用者。
+端口被宿主机其他程序占了。host 网络的 10 个服务改的是容器内监听变量（`QB_WEBUI_PORT`、`APP_PORT`、`WEB_PORT`），bridge 的三个（open-copy、nginx-fancyindex、wxchat）改 `ports:` 左边。`netstat -tlnp | grep <端口>` 先找出占用者。
 
 **`network_mode: host` 下改 `ports` 没反应**
 host 网络忽略 `ports`，要么删掉它只改端口变量，要么改回 bridge 用映射。
@@ -329,7 +330,7 @@ DSM 的 Container Manager 只提供 `docker-compose`（v1），或者用「项�
 
 不想用 compose 的话，记住三条规则就能自己拼 `docker run`：
 
-1. **除 `open-copy`、`nginx-fancyindex` 外全部加 `--network host`** —— 容器端口就是宿主端口，不再写 `-p`。
+1. **除 `open-copy`、`nginx-fancyindex`、`wxchat` 外全部加 `--network host`** —— 容器端口就是宿主端口，不再写 `-p`。
 2. 配置挂 `./compose/<服务>`，媒体挂 `./compose/video:/video`（路径相对执行命令的目录，也就是仓库根）。
 3. 默认全部用 root 跑（`PUID/PGID=0`、`UID/GID=0`），与 `compose/` 里的写法一致。
 
@@ -351,6 +352,9 @@ mkdir -p compose/open-copy && touch compose/open-copy/clipboard.db
 docker run -d --name open-copy-8001 --restart always -p 8001:8000 \
   -v ./compose/open-copy/clipboard.db:/clipboard.db \
   myp015/open-copy:latest
+
+docker run -d --name wxchat-5999 --restart always -p 5999:80 \
+  myp015/wxchat:latest
 ```
 
 需要 docker.sock 的（dockerpilot / dockertarupdater）：
@@ -423,7 +427,7 @@ docker run -d --name dockerpilot-20250 --restart always --network host \
 
 ### nginx-fancyindex（只读目录文件站）
 
-- 访问 `http://<host>:6008`（容器内固定 80，与 wxchat 冲突所以走 bridge）。
+- 访问 `http://<host>:6008`（容器内固定 80，bridge 映射到 6008，绕开宿主 80）。
 - 主题与 `file.conf` 打进镜像，站点根固定为容器内 `/www`，默认只读挂载 `./video`，等于把媒体目录做成了可浏览的文件站。
 - 防盗链默认关闭；`FANCYINDEX_ANTI_HOTLINK: "on"` 时用 `FANCYINDEX_ALLOWED_REFERERS` 配白名单（域名不合法会让容器启动即失败）。
 
@@ -450,9 +454,9 @@ auth.token = "换成你的密码"
 
 ### wxchat（企业微信代理）
 
-- host 网络占 `80`，浏览器打开 `http://<host>` 显示「微信代理搭建成功」即就绪。
-- nginx 把 `/cgi-bin/*` 反代到 `qyapi.weixin.qq.com`，给 MoviePilot 之类的工具做固定出口；业务侧把企微 API 地址指向 `http://<host>`。
-- 80 被群晖 Web Station 等占用时，改用 bridge + `ports: ["8080:80"]`。
+- bridge 网络，宿主 `5999` → 容器 `80`；浏览器打开 `http://<host>:5999` 显示「微信代理搭建成功」即就绪。
+- nginx 把 `/cgi-bin/*` 反代到 `qyapi.weixin.qq.com`，给 MoviePilot 之类的工具做固定出口；业务侧把企微 API 地址指向 `http://<host>:5999`。
+- 想让业务侧不带端口号，把 `compose/wxchat.yaml` 的 `ports` 改成 `"80:80"`（先 `ss -ltnp | grep ':80 '` 确认宿主 80 空着）。
 
 ## 致谢
 

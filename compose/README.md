@@ -68,28 +68,29 @@ for f in *.yaml; do docker compose -f "$f" up -d; done
 | `nav.yaml` | `nav-3002` | `http://<IP>:3002` | `./nav/{conf,uploads,database}` | 首次向导创建 |
 | `frps.yaml` | `frps-3699` | 无 Web 界面 | `./frps` | 无 token，公网部署前补 |
 | `frpc.yaml` | `frpc-7070` | `http://<IP>:7070` | `./frpc` | **零鉴权**，别映射公网 |
-| `wxchat.yaml` | `wxchat-80` | `http://<IP>` | 无 | —— |
+| `wxchat.yaml` | `wxchat-5999` | `http://<IP>:5999` | 无 | —— |
 | `nginx-fancyindex.yaml` | `nginx-fancyindex-6008` | `http://<IP>:6008` | 无（只读挂载 `./video`） | —— |
 
-## 网络模式：11 个 host + 2 个 bridge
+## 网络模式：10 个 host + 3 个 bridge
 
 与 `ainas.sh` 一致，默认 `network_mode: host` —— 容器端口就是宿主端口，改端口等于改容器内监听端口（`QB_WEBUI_PORT`、`APP_PORT`、`WEB_PORT` 等），**不再有 `ports` 映射**。
 
-只有两个服务必须留在 bridge，因为容器内端口和别的服务撞车：
+下面三个服务走 bridge + 端口映射（容器内端口固定，宿主侧另给一个）：
 
-| 服务 | 冲突 | 处理 |
+| 服务 | 原因 | 处理 |
 |---|---|---|
 | `open-copy` | 内部固定 8000，与 `env-editor` 撞 | bridge，宿主 `8001:8000` |
-| `nginx-fancyindex` | 内部固定 80，与 `wxchat` 撞 | bridge，宿主 `6008:80` |
+| `nginx-fancyindex` | 内部固定 80，避开宿主 80 上的 Web Station / DSM | bridge，宿主 `6008:80` |
+| `wxchat` | 内部固定 80，同上 | bridge，宿主 `5999:80` |
 
-宿主端口占用总表（host 网络下其他程序不能再占这些端口）：
+宿主端口占用总表（host 网络的端口就是容器端口，bridge 服务的「宿主侧」端口同样要空着）：
 
 ```
-80      wxchat
 3000    nas-tools
 3002    nav
 3006    dockertarupdater
 3699    frps
+5999    wxchat（bridge 映射）
 6008    nginx-fancyindex（bridge 映射）
 6881    qbittorrent BT（tcp/udp）
 7070    frpc Web
@@ -135,7 +136,7 @@ docker compose -p myp015 -f nav.yaml -f emby.yaml -f nas-tools.yaml up -d
 - **emby** `privileged: true` + `UID/GID/GIDLIST=0`（与 ainas 一致）；需要核显硬解就打开注释里的 `/dev/dri`。媒体根挂的是 `./video`。
 - **nav** 三个目录都在 `nav/` 下，备份这一个目录即可。
 - **frps / frpc** 首次启动会在 `frps/`、`frpc/` 生成配置文件；frpc 是 host 网络，`localIP` 可以直接写 `127.0.0.1`。
-- **wxchat** host 网络占 80，与群晖 Web Station 冲突时改成 bridge + `"8080:80"`。
+- **wxchat** bridge，宿主 `5999` → 容器 `80`（`http://<IP>:5999`）；要让业务侧不写端口就改 `ports` 为 `"80:80"`（宿主 80 得空着）。
 - **open-copy / nginx-fancyindex** 保持 bridge，端口映射见上表；`clipboard.db` 必须先 `touch`。
 
 ## 从旧结构迁移（`docker/` + `video/` → 服务目录）
