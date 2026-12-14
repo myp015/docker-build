@@ -11,11 +11,6 @@ services:
     image: myp015/open-copy:latest
     container_name: open-copy
     restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
     ports:
       # 容器内固定 8000，宿主用 8001 避开 env-editor
       - "8001:8000"

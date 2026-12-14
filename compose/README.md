@@ -46,3 +46,4 @@ for f in *.yaml; do docker compose -f "$f" up -d; done
 - `container_name` 全都写死，`docker logs emby`、`docker restart nav` 可以直接用。
 - `open-copy.yaml` 的单文件挂载要求宿主文件先存在：`mkdir -p ../data/open-copy && touch ../data/open-copy/clipboard.db`。
 - `frpc.yaml` 要反代宿主机服务时，注释掉 `ports`、打开 `network_mode: host`。
+- 各文件都没有设置 `logging`，容器日志走 Docker 默认的 `json-file` 且**不轮转**。想限制大小就在宿主机 `/etc/docker/daemon.json` 里全局配 `log-opts`，或在单个文件里补 `logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}`。

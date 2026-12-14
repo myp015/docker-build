@@ -10,11 +10,6 @@ services:
     image: myp015/qbittorrent:latest
     container_name: qbittorrent
     restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
     ports:
       - "8989:8989"
       # BT 监听端口：宿主改端口时容器内仍是 6881，靠映射对齐
