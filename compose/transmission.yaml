@@ -1,31 +1,28 @@
-# transmission —— BitTorrent 下载器（上游 linuxserver/transmission 的改名镜像，参数完全通用）
+# transmission —— BitTorrent 下载器（上游 linuxserver/transmission 改名镜像）
 # 启动：docker compose -f transmission.yaml up -d
-# 访问：http://<宿主机IP>:9091   默认账号 admin / Abcd.1234（仅首次初始化写入）
-# 说明：镜像由 .github/workflows/transmission.yml 从 lscr.io/linuxserver/transmission 原样复制
+# 访问：http://<宿主机IP>:9091   默认账号 admin / Abcd.1234
+# 说明：host 网络，9091 与 51413（tcp/udp）直接监听宿主
 
 name: myp015-transmission
 
 services:
   transmission:
     image: myp015/transmission:latest
-    container_name: transmission
-    restart: unless-stopped
-    ports:
-      - "9091:9091"
-      # BT 监听端口：宿主改端口时容器内仍是 51413，靠映射对齐
-      - "51413:51413"
-      - "51413:51413/udp"
+    container_name: transmission-9091
+    restart: always
+    network_mode: host
     volumes:
-      - ../data/transmission/config:/config
-      # 下载目录，镜像内默认 SavePath 是 /downloads
-      - ../downloads:/downloads
-      # 丢 .torrent 进来就自动开始，不想要这行可以删掉
-      - ../watch:/watch
+      - ../docker/transmission/config:/config
+      # 媒体根目录；进 WebUI 后把下载目录改成 /video
+      - ../video:/video
     environment:
       TZ: Asia/Shanghai
-      PUID: 1000
-      PGID: 1000
+      PUID: 0
+      PGID: 0
       UMASK: "022"
-      # 首次启动时写入 settings.json，之后改配置以 WebUI 为准
+      # 自定义 WebUI：把 transmission-web-control 解到 docker/transmission/config/web 即可
+      # 目录不存在时 transmission 回落内置界面，不影响启动
+      TRANSMISSION_WEB_HOME: /config/web
+      # 仅首启写入 settings.json，之后以 WebUI 里改的为准
       USER: admin
       PASS: Abcd.1234

@@ -1,19 +1,21 @@
 # nginx-fancyindex —— 只读目录文件站（nginx + fancyindex 中文主题）
 # 启动：docker compose -f nginx-fancyindex.yaml up -d
 # 访问：http://<宿主机IP>:6008
+# 为什么不用 host 网络：容器内固定监听 80，与 wxchat 冲突，
+#   所以保留 bridge + 端口映射，宿主侧用 6008。
 
 name: myp015-nginx-fancyindex
 
 services:
   nginx-fancyindex:
     image: myp015/nginx-fancyindex:latest
-    container_name: nginx-file
-    restart: unless-stopped
+    container_name: nginx-fancyindex-6008
+    restart: always
     ports:
       - "6008:80"
     volumes:
-      # 站点根固定为容器内 /www，只读挂载；左边换成真实目录
-      - ../www:/www:ro
+      # 站点根固定为容器内 /www，只读挂载；默认直接浏览媒体目录
+      - ../video:/www:ro
     environment:
       TZ: Asia/Shanghai
       # 防盗链：off / on；on 时白名单必须写成合法域名，否则容器启动即失败

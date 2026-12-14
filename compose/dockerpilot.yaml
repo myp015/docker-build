@@ -1,23 +1,21 @@
 # DockerPilot —— Docker 可视化管理平台
 # 启动：docker compose -f dockerpilot.yaml up -d
 # 访问：http://<宿主机IP>:20250
-# 注意：必须挂 docker.sock，否则管理不了宿主机容器
+# 说明：host 网络，APP_PORT 同时决定宿主端口；必须挂 docker.sock 才能管理容器
 
 name: myp015-dockerpilot
 
 services:
   dockerpilot:
     image: myp015/dockerpilot:latest
-    container_name: dockerpilot
-    restart: unless-stopped
-    ports:
-      # 改宿主端口时两侧保持一致，同时改下面的 APP_PORT
-      - "20250:20250"
+    container_name: dockerpilot-20250
+    restart: always
+    network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # 相对路径以本文件所在目录（compose/）为基准，../data 即仓库根下的 data/
-      - ../data/dockerpilot/config:/config
+      - ../docker/dockerpilot:/config
     environment:
       TZ: Asia/Shanghai
       DOCKER_SOCKET: /var/run/docker.sock
+      # 改端口就改这里（host 网络下不再需要 ports 映射）
       APP_PORT: 20250

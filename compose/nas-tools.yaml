@@ -1,23 +1,31 @@
-# nas-tools —— NAS-Tools 运行镜像（代码在容器启动时从 gitee 拉取）
+# nas-tools —— NAS-Tools（代码在容器启动时从 gitee 拉取，可自更新）
 # 启动：docker compose -f nas-tools.yaml up -d
 # 访问：http://<宿主机IP>:3000
-# 更新：不用 pull，docker compose -f nas-tools.yaml restart 就是拉新代码
+# 说明：host 网络，容器端口即宿主 3000；/BT_backup 与 qbittorrent 共用，做种才对得上
 
 name: myp015-nas-tools
 
 services:
   nas-tools:
     image: myp015/nas-tools:latest
-    container_name: nas-tools
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
+    container_name: nas-tools-3000
+    restart: always
+    network_mode: host
     volumes:
-      - ../data/nas-tools/config:/config
+      # 整个引擎目录挂进去：配置、日志、缓存都在这里
+      - ../docker/nas-tools:/config
+      # 复用 qbittorrent 的种子目录
+      - ../docker/qbittorrent/qBittorrent/data/BT_backup:/BT_backup
+      # 媒体根目录，与 qbittorrent / transmission / emby 一致
+      - ../video:/video
     environment:
       TZ: Asia/Shanghai
       PUID: 0
       PGID: 0
       UMASK: "000"
-      # 关掉启动时自动更新就改成 false
+      # 启动时自动从 gitee 拉代码；不想自动更新改 false
       NASTOOL_AUTO_UPDATE: true
+      # 走国内加速源
+      NASTOOL_CN_UPDATE: true
+      WEB_PORT: 3000
+      REPO_URL: https://gitee.com/myp015/nas-tools.git

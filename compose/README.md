@@ -1,51 +1,136 @@
-# compose —— 一个服务一个文件
+# compose —— 一个服务一个文件（13 份）
 
-13 份自包含的编排文件，**没有任何 `${VAR}` 变量**，端口、路径、开关全部写死。要改就直接改对应文件里的字符串，改完 `up -d` 生效（不是 `restart`）。
+配置全部来自 `ainas.sh` 的生成逻辑：**没有 `${VAR}` 变量**，镜像、挂载、环境变量、网络模式全部写死。要改就直接改对应文件里的字符串，改完用 `up -d` 生效（`restart` 不会重读文件）。
 
-| 文件 | 服务 | 宿主端口 | 容器名 | 数据目录 |
-|---|---|---|---|---|
-| `dockerpilot.yaml` | Docker 可视化管理平台 | `20250` | `dockerpilot` | `../data/dockerpilot/config` |
-| `dockertarupdater.yaml` | tar 镜像升级器 | `3006` | `dockertarupdater` | `../data/dockertarupdater` |
-| `env-editor.yaml` | app.env 编辑器 | `8000` | `env-editor` | `../data/env-editor/config` |
-| `open-copy.yaml` | 局域网共享剪贴板 | `8001` | `open-copy` | `../data/open-copy/clipboard.db` |
-| `qbittorrent.yaml` | qBittorrent Enhanced Edition | `8989` / `6881` | `qbittorrent` | `../data/qbittorrent/config` |
-| `emby.yaml` | Emby 增强版 | `8096` | `emby` | `../data/emby/config` |
-| `nginx-fancyindex.yaml` | 只读目录文件站 | `6008` | `nginx-file` | —— |
-| `nas-tools.yaml` | NAS-Tools | `3000` | `nas-tools` | `../data/nas-tools/config` |
-| `nav.yaml` | Sun-Panel 导航页 | `3002` | `nav` | `../data/nav` |
-| `frps.yaml` | frp 内网穿透服务端 | `3699` | `frps` | `../data/frps` |
-| `frpc.yaml` | frp 客户端 + Web 管理页 | `7070` | `frpc` | `../data/frpc` |
-| `wxchat.yaml` | 企业微信 API 代理 | `80` | `wxchat` | —— |
-| `transmission.yaml` | BitTorrent 下载器（上游改名镜像） | `9091` / `51413` | `transmission` | `../data/transmission/config` |
+## 目录约定
 
-## 用法
+| 约定 | 宿主机位置 | 说明 |
+|---|---|---|
+| 配置根 `$d1` | `../docker/<服务>` | 各服务的配置/数据库/缓存，**唯一需要备份的东西** |
+| 媒体根 `$d2` | `../video` | 下载、做种、媒体库，qbittorrent / transmission / nas-tools / emby 共用 |
+| 相对路径基准 | `compose/` 目录 | 写的是 `../docker`、`../video`，在仓库根还是 `compose/` 里执行都指向同一处 |
+
+想换成 NAS 绝对路径（如 `/volume1/media/docker`、`/volume1/media/video`）直接把字符串替掉即可。
+
+## 快速开始
 
 ```bash
-# 起单个（在 compose 目录里）
-docker compose -f frps.yaml up -d
+# 1. 建目录（Docker 会自动建子目录，但单文件挂载必须先建文件）
+mkdir -p docker/{dockerpilot,dockertarupdater,env-editor/config,qbittorrent,transmission/config,emby,nas-tools,nav/{conf,uploads,database},frps,frpc,open-copy}
+mkdir -p video
+touch docker/open-copy/clipboard.db
 
-# 起单个（在仓库根目录，效果一样）
-docker compose -f compose/frps.yaml up -d
+# 2. 起服务（进 compose 目录，或写 -f compose/xxx.yaml）
+cd compose
+docker compose -f nas-tools.yaml up -d
+docker compose -f qbittorrent.yaml up -d
+docker compose -f transmission.yaml up -d
 
-# 跟日志 / 看状态 / 停掉
-docker compose -f frps.yaml logs -f
-docker compose -f frps.yaml ps
-docker compose -f frps.yaml down
-
-# 一次起多个（显式给同一个项目名，共享网络）
-docker compose -p myp015 -f nav.yaml -f emby.yaml -f nas-tools.yaml up -d
-
-# 全量 13 个（各自独立项目，互不干扰）
+# 3. 全量 13 个（各自独立项目，互不干扰）
 for f in *.yaml; do docker compose -f "$f" up -d; done
 ```
 
-`../data` 是相对本目录解析的，即仓库根下的 `data/`。想换成绝对路径（NAS 上更直观）直接改，比如 `/volume1/docker/frps:/frp`。
+## 服务一览
 
-## 注意
+| 文件 | 容器名 | 访问地址 | 配置目录 | 默认账号 |
+|---|---|---|---|---|
+| `dockerpilot.yaml` | `dockerpilot-20250` | `http://<IP>:20250` | `../docker/dockerpilot` | —— |
+| `dockertarupdater.yaml` | `dockertarupdater-3006` | `http://<IP>:3006` | `../docker/dockertarupdater` | —— |
+| `env-editor.yaml` | `env-editor-8000` | `http://<IP>:8000` | `../docker/env-editor/config` | —— |
+| `open-copy.yaml` | `open-copy-8001` | `http://<IP>:8001` | `../docker/open-copy/clipboard.db` | —— |
+| `qbittorrent.yaml` | `qbittorrent-8989` | `http://<IP>:8989` | `../docker/qbittorrent` | `admin` / `Abcd.1234` |
+| `transmission.yaml` | `transmission-9091` | `http://<IP>:9091` | `../docker/transmission/config` | `admin` / `Abcd.1234` |
+| `emby.yaml` | `emby-8096` | `http://<IP>:8096` | `../docker/emby` | 首次向导创建 |
+| `nas-tools.yaml` | `nas-tools-3000` | `http://<IP>:3000` | `../docker/nas-tools` | 首次向导创建 |
+| `nav.yaml` | `nav-3002` | `http://<IP>:3002` | `../docker/nav/{conf,uploads,database}` | 首次向导创建 |
+| `frps.yaml` | `frps-3699` | 无 Web 界面 | `../docker/frps` | 无 token，公网部署前补 |
+| `frpc.yaml` | `frpc-7070` | `http://<IP>:7070` | `../docker/frpc` | **零鉴权**，别映射公网 |
+| `wxchat.yaml` | `wxchat-80` | `http://<IP>` | 无 | —— |
+| `nginx-fancyindex.yaml` | `nginx-fancyindex-6008` | `http://<IP>:6008` | 无（只读挂载 `../video`） | —— |
 
-- 每份文件的 `name:` 是独立项目名（`myp015-<服务>`），所以 `down` / `pull` / `up` 只作用于自己，不会把其他服务当成 orphan 删掉。合并部署时用 `-p myp015` 统一成一个项目。
-- `container_name` 全都写死，`docker logs emby`、`docker restart nav` 可以直接用。
-- `open-copy.yaml` 的单文件挂载要求宿主文件先存在：`mkdir -p ../data/open-copy && touch ../data/open-copy/clipboard.db`。
-- `transmission.yaml` 的账号密码写在 `USER` / `PASS`，只在首次生成 `settings.json` 时生效；`../watch` 目录下丢 `.torrent` 会自动开下，不需要就删掉那行挂载。
-- `frpc.yaml` 要反代宿主机服务时，注释掉 `ports`、打开 `network_mode: host`。
-- 各文件都没有设置 `logging`，容器日志走 Docker 默认的 `json-file` 且**不轮转**。想限制大小就在宿主机 `/etc/docker/daemon.json` 里全局配 `log-opts`，或在单个文件里补 `logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}`。
+## 网络模式：11 个 host + 2 个 bridge
+
+与 `ainas.sh` 一致，默认 `network_mode: host` —— 容器端口就是宿主端口，改端口等于改容器内监听端口（`QB_WEBUI_PORT`、`APP_PORT`、`WEB_PORT` 等），**不再有 `ports` 映射**。
+
+只有两个服务必须留在 bridge，因为容器内端口和别的服务撞车：
+
+| 服务 | 冲突 | 处理 |
+|---|---|---|
+| `open-copy` | 内部固定 8000，与 `env-editor` 撞 | bridge，宿主 `8001:8000` |
+| `nginx-fancyindex` | 内部固定 80，与 `wxchat` 撞 | bridge，宿主 `6008:80` |
+
+宿主端口占用总表（host 网络下其他程序不能再占这些端口）：
+
+```
+80      wxchat
+3000    nas-tools
+3002    nav
+3006    dockertarupdater
+3699    frps
+6008    nginx-fancyindex（bridge 映射）
+6881    qbittorrent BT（tcp/udp）
+7070    frpc Web
+8000    env-editor
+8001    open-copy（bridge 映射）
+8096    emby
+8989    qbittorrent WebUI
+9091    transmission WebUI
+51413   transmission BT（tcp/udp）
+20250   dockerpilot
+```
+
+## 常用命令
+
+```bash
+cd compose
+
+# 起 / 停 / 删（只作用于这一个服务）
+docker compose -f emby.yaml up -d
+docker compose -f emby.yaml stop
+docker compose -f emby.yaml down
+
+# 看状态 / 日志（容器名也可以直接用：docker logs -f emby-8096）
+docker compose -f emby.yaml ps
+docker compose -f emby.yaml logs -f --tail 100
+
+# 改完 yaml 重载
+docker compose -f emby.yaml up -d --force-recreate
+
+# 全量操作
+for f in *.yaml; do docker compose -f "$f" up -d; done
+for f in *.yaml; do docker compose -f "$f" down; done
+
+# 合并成一个项目（共享网络、统一 down），切换前先按单文件 down 掉旧的
+docker compose -p myp015 -f nav.yaml -f emby.yaml -f nas-tools.yaml up -d
+```
+
+## 逐服务要点
+
+- **nas-tools** 代码在容器启动时从 `REPO_URL` 拉取，`NASTOOL_AUTO_UPDATE: true` 时每次启动都会更新；`/BT_backup` 直接复用 `docker/qbittorrent/qBittorrent/data/BT_backup`，所以 qbittorrent 的 `config` 必须整目录挂在 `../docker/qbittorrent`，不能只挂 `config` 子目录。
+- **qbittorrent** `QB_EE_BIN: "false"` 用标准版，改 `true` 走 Enhanced Edition；`QB_TRACKERS_LIST_URL` 在启动时拉取 tracker 列表。
+- **transmission** `TRANSMISSION_WEB_HOME=/config/web` 指向自定义 WebUI，把 `transmission-web-control` 解到 `docker/transmission/config/web`；目录不存在会自动回落内置界面。下载目录进 WebUI 后改成 `/video`。
+- **emby** `privileged: true` + `UID/GID/GIDLIST=0`（与 ainas 一致）；需要核显硬解就打开注释里的 `/dev/dri`。
+- **nav** 三个目录都在 `docker/nav` 下，备份一个目录即可。
+- **frps / frpc** 首次启动会在 `docker/frps`、`docker/frpc` 生成配置文件；frpc 是 host 网络，`localIP` 可以直接写 `127.0.0.1`。
+- **wxchat** host 网络占 80，与群晖 Web Station 冲突时改成 bridge + `"8080:80"`。
+- **open-copy / nginx-fancyindex** 保持 bridge，端口映射见上表；`clipboard.db` 必须先 `touch`。
+
+## 故障排查
+
+**`Error starting userland proxy: listen tcp4 0.0.0.0:8989: bind: address already in use`**
+host 网络下端口被宿主机其他程序占了（群晖常见 80、8080、5000）。`netstat -tlnp | grep 8989` 找出占用者，再改对应服务的端口变量。
+
+**`network_mode: host` 下改了 `ports` 没生效**
+host 网络忽略 `ports`，必须删掉它并改容器内的监听端口变量。
+
+**nas-tools 起不来 / 卡在更新**
+`NASTOOL_AUTO_UPDATE: false` 可跳过启动更新；`REPO_URL` 必须是可访问的 gitee 仓库，否则 010-update 会反复重试。
+
+**qbittorrent 能看到种子但 nas-tools 里没有**
+`../docker/qbittorrent:/config` 这行被改成了 `.../config:/config`，导致 `/BT_backup` 路径对不上。
+
+**`docker compose` 报名字冲突**
+先在 `-p myp015` 的项目里 `down`，再按单文件 `up`；同一个 `container_name` 不能属于两个项目。
+
+**群晖 Container Manager 里看不到这些项目**
+Container Manager 的「项目」只认它自己创建的项目。用 SSH 执行上面的 `docker compose` 命令，或在「项目 → 新增 → 创建 docker-compose.yml」里逐个粘贴单个文件的内容。
