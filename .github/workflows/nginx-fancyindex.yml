@@ -36,8 +36,8 @@ jobs:
       - name: Build smoke-test image
         uses: docker/build-push-action@v6
         with:
-          context: ./src/nginx-fancyindex
-          file: ./src/nginx-fancyindex/Dockerfile
+          context: ./src/app/nginx-fancyindex
+          file: ./src/app/nginx-fancyindex/Dockerfile
           platforms: linux/amd64
           load: true
           tags: myp015/nginx-fancyindex:smoke
@@ -46,7 +46,7 @@ jobs:
             FANCYINDEX_VERSION=${{ env.FANCYINDEX_VERSION }}
 
       - name: Run smoke test
-        run: sh src/nginx-fancyindex/tests/smoke.sh myp015/nginx-fancyindex:smoke
+        run: sh src/app/nginx-fancyindex/tests/smoke.sh myp015/nginx-fancyindex:smoke
 
       - name: Login to DockerHub
         uses: docker/login-action@v3
@@ -58,8 +58,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./src/nginx-fancyindex
-          file: ./src/nginx-fancyindex/Dockerfile
+          context: ./src/app/nginx-fancyindex
+          file: ./src/app/nginx-fancyindex/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

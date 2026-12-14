@@ -1,7 +1,7 @@
 name: nav
 
 # Sun-Panel 定制版导航页（前端 Vue + Go 服务 + hello_favicon）
-#   源码：src/nav/
+#   源码：src/app/nav/
 #   产物：myp015/nav:latest 与 :<前端版本号>（amd64 + arm64）
 #   arm64 走 QEMU 跑 go build，耗时明显长于 amd64
 
@@ -26,7 +26,7 @@ jobs:
       - name: Detect version
         id: version
         run: |
-          VERSION="$(awk -F'|' '{print $2}' src/nav/service/assets/version | tr -d '[:space:]')"
+          VERSION="$(awk -F'|' '{print $2}' src/app/nav/service/assets/version | tr -d '[:space:]')"
           [ -n "$VERSION" ] || VERSION="latest"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           {
@@ -53,8 +53,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./src/nav
-          file: ./src/nav/Dockerfile
+          context: ./src/app/nav
+          file: ./src/app/nav/Dockerfile
           platforms: |
             linux/amd64
             linux/arm64

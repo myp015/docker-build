@@ -18,7 +18,7 @@ jobs:
       - name: Set env
         run: |
           echo "BUILD_DATE=$(date +'%Y%m%d')" >> $GITHUB_ENV
-          echo "PYTHON_VER=$(awk -F: '/^FROM python:/ {print $2}' src/DockerTarUpdater/Dockerfile | tr -d ' ')" >> $GITHUB_ENV
+          echo "PYTHON_VER=$(awk -F: '/^FROM python:/ {print $2}' src/app/DockerTarUpdater/Dockerfile | tr -d ' ')" >> $GITHUB_ENV
 
       - name: Set up QEMU
         id: qemu
@@ -41,8 +41,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v3
         with:
-          context: ./src/DockerTarUpdater
-          file: ./src/DockerTarUpdater/Dockerfile
+          context: ./src/app/DockerTarUpdater
+          file: ./src/app/DockerTarUpdater/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |

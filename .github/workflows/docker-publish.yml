@@ -22,7 +22,7 @@ jobs:
 
       - name: Build frontend
         run: |
-          cd src/DockerPilot/web
+          cd src/app/DockerPilot/web
           npm install
           npm run build
 
@@ -38,7 +38,7 @@ jobs:
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
-          context: ./src/DockerPilot
+          context: ./src/app/DockerPilot
           push: true
           tags: |
             myp015/dockerpilot:latest

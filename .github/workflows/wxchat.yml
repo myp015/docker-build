@@ -1,7 +1,7 @@
 name: wxchat
 
 # 企业微信（微信代理）转发服务，纯 nginx 静态镜像
-#   源码：src/wxchat/（Dockerfile + rootfs 配置与页面）
+#   源码：src/app/wxchat/（Dockerfile + rootfs 配置与页面）
 #   产物：myp015/wxchat:latest 与 :<构建日期>（amd64 + arm64）
 #
 # 上游 DDS-Derek/wxchat-Docker 额外构建了 386 / arm/v6 / arm/v7 / ppc64le / s390x，
@@ -43,8 +43,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./src/wxchat
-          file: ./src/wxchat/Dockerfile
+          context: ./src/app/wxchat
+          file: ./src/app/wxchat/Dockerfile
           platforms: |
             linux/amd64
             linux/arm64

@@ -1,7 +1,7 @@
 name: emby
 
 # Emby 增强镜像：官方 emby/embyserver + 构建期 patch（DLL IL / JS / HTML / Web.dll）
-#   源码：src/emby/          （Dockerfile + 前端增强 + 触发链 + patcher 源码）
+#   源码：src/app/emby/          （Dockerfile + 前端增强 + 触发链 + patcher 源码）
 #   产物：myp015/embyserver:<官方版本> 与 :latest（amd64 + arm64）
 #   patcher 用 $BUILDPLATFORM 原生架构运行，跨平台构建不落 QEMU
 
@@ -35,13 +35,13 @@ jobs:
 
       # 仓库里虽有预编译 patcher-bin，CI 仍按源码重新发布，保证与 tools/ 一致
       - name: Publish EmbyPatch2
-        run: dotnet publish src/emby/tools/emby-patch2 -c Release -o src/emby/patcher-bin --nologo
+        run: dotnet publish src/app/emby/tools/emby-patch2 -c Release -o src/app/emby/patcher-bin --nologo
 
       - name: Detect version
         id: version
         run: |
           INPUT_VERSION="${{ inputs.emby_version || 'latest' }}"
-          VERSION="$(bash src/emby/scripts/detect-version.sh "$INPUT_VERSION")"
+          VERSION="$(bash src/app/emby/scripts/detect-version.sh "$INPUT_VERSION")"
           echo "base_tag=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           {
@@ -68,8 +68,8 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ./src/emby
-          file: ./src/emby/Dockerfile
+          context: ./src/app/emby
+          file: ./src/app/emby/Dockerfile
           platforms: |
             linux/amd64
             linux/arm64
