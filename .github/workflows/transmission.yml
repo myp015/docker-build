@@ -1,0 +1,120 @@
+name: transmission
+
+# linuxserver/transmission → myp015/transmission 的「改名镜像」
+#
+#   * 上游源码：https://github.com/linuxserver/docker-transmission
+#   * 不重新构建：直接把上游的多架构 manifest 复制过来，digest / 层全部原样保留
+#     （用 skopeo copy --all --preserve-digests，而不是 pull/tag/push —— 后者只能
+#      拿到 runner 本机架构，arm64 会丢）
+#   * 用途：国内直连 ghcr/lscr 慢或不通时，从 Docker Hub 拉同一个镜像
+#
+#   触发：Actions → transmission → Run workflow，填上游 tag 即可。
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_image:
+        description: '上游镜像仓库'
+        required: false
+        default: 'lscr.io/linuxserver/transmission'
+      source_tag:
+        description: '上游 tag（如 latest 或 4.0.6-r0-ls123）'
+        required: false
+        default: 'latest'
+      dest_tag:
+        description: '目标 tag（留空 = 与上游一致）'
+        required: false
+        default: ''
+
+env:
+  DEST_IMAGE: myp015/transmission
+
+jobs:
+  mirror:
+    name: mirror (${{ inputs.source_tag }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tags
+        id: t
+        run: |
+          SRC="${{ inputs.source_image }}:${{ inputs.source_tag }}"
+          DTAG="${{ inputs.dest_tag }}"
+          [ -n "$DTAG" ] || DTAG="${{ inputs.source_tag }}"
+          DEST="$DEST_IMAGE:$DTAG"
+          echo "src=$SRC"   >> "$GITHUB_OUTPUT"
+          echo "dest=$DEST" >> "$GITHUB_OUTPUT"
+          echo "上游：$SRC"
+          echo "目标：$DEST"
+
+      - name: Install skopeo
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+
+      - name: Login to Docker Hub
+        run: |
+          echo "${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}" \
+            | skopeo login docker.io \
+                --username "${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}" \
+                --password-stdin
+
+      # 关键一步：--all 带上全部架构，--preserve-digests 保证不改动 digest
+      - name: Mirror image (all platforms, digest preserved)
+        run: |
+          skopeo copy --all --preserve-digests --retry-times 3 \
+            "docker://${{ steps.t.outputs.src }}" \
+            "docker://${{ steps.t.outputs.dest }}"
+
+      - name: Verify digests
+        env:
+          SRC: ${{ steps.t.outputs.src }}
+          DEST: ${{ steps.t.outputs.dest }}
+        run: |
+          set -euo pipefail
+          skopeo inspect --raw "docker://$SRC"  > /tmp/src.json
+          skopeo inspect --raw "docker://$DEST" > /tmp/dst.json
+          skopeo inspect --config "docker://$DEST" > /tmp/dst-config.json
+          python3 - <<'PY'
+          import json, os, sys
+
+          def platforms(path):
+              d = json.load(open(path))
+              ms = d.get("manifests")
+              if not ms:
+                  return {"(single-arch)": d.get("config", {}).get("digest", "")}
+              out = {}
+              for m in ms:
+                  p = m.get("platform") or {}
+                  if p.get("architecture") == "unknown":
+                      continue  # 跳过 attestation manifest
+                  out[f"{p.get('os')}/{p.get('architecture')}"] = m["digest"]
+              return out
+
+          src, dst = platforms("/tmp/src.json"), platforms("/tmp/dst.json")
+          cfg = json.load(open("/tmp/dst-config.json"))
+          labels = (cfg.get("config") or {}).get("Labels") or {}
+
+          lines = ["| 平台 | digest | 一致 |", "|---|---|---|"]
+          ok = True
+          for k in sorted(set(src) | set(dst)):
+              s, t = src.get(k, "-"), dst.get(k, "-")
+              same = s == t
+              ok = ok and same
+              lines.append(f"| {k} | `{t[:19]}…` | {'✅' if same else '❌'} |")
+
+          info = [
+              f"- 上游版本：`{labels.get('org.opencontainers.image.version', '?')}`",
+              f"- 构建时间：`{labels.get('org.opencontainers.image.created', '?')}`",
+              f"- 上游源码：{labels.get('org.opencontainers.image.source', '?')}",
+              f"- 目标镜像：`{os.environ['DEST']}`",
+              "",
+          ]
+          body = "\n".join(info + lines)
+          print(body)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write("## transmission 改名结果\n\n" + body + "\n")
+
+          if not ok:
+              print("::error::目标镜像与上游 digest 不一致", file=sys.stderr)
+              sys.exit(1)
+          print("digest 全部一致")
+          PY
