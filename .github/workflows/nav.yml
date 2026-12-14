@@ -3,7 +3,7 @@ name: nav
 # Sun-Panel 定制版导航页（前端 Vue + Go 服务 + hello_favicon）
 #   源码：src/app/nav/
 #   产物：myp015/nav:latest 与 :<前端版本号>（amd64 + arm64）
-#   arm64 走 QEMU 跑 go build，耗时明显长于 amd64
+#   Go 服务依赖 go-sqlite3，必须 CGO_ENABLED=1 编译：amd64 原生编译，arm64 在 QEMU 下编译，耗时更长
 
 on:
   workflow_dispatch:
