@@ -12,15 +12,15 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ../docker/transmission/config:/config
+      - ./transmission/config:/config
       # 媒体根目录；进 WebUI 后把下载目录改成 /video
-      - ../video:/video
+      - ./video:/video
     environment:
       TZ: Asia/Shanghai
       PUID: 0
       PGID: 0
       UMASK: "022"
-      # 自定义 WebUI：把 transmission-web-control 解到 docker/transmission/config/web 即可
+      # 自定义 WebUI：把 transmission-web-control 解到 transmission/config/web 即可
       # 目录不存在时 transmission 回落内置界面，不影响启动
       TRANSMISSION_WEB_HOME: /config/web
       # 仅首启写入 settings.json，之后以 WebUI 里改的为准

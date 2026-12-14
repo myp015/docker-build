@@ -1,6 +1,6 @@
 # frps —— frp 内网穿透服务端（官方二进制，默认仅 bindPort = 3699，无 token）
 # 启动：docker compose -f frps.yaml up -d
-# 说明：host 网络，3699 直通；首次启动在 docker/frps 下生成 frps.toml，改完重启生效
+# 说明：host 网络，3699 直通；首次启动在 frps/ 下生成 frps.toml，改完重启生效
 # 公网部署前务必在 frps.toml 里补 auth.token
 
 name: myp015-frps
@@ -12,6 +12,6 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ../docker/frps:/frp
+      - ./frps:/frp
     environment:
       TZ: Asia/Shanghai

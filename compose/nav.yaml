@@ -1,7 +1,7 @@
 # nav —— Sun-Panel 定制导航页 + hello_favicon 图标服务
 # 启动：docker compose -f nav.yaml up -d
 # 访问：http://<宿主机IP>:3002
-# 说明：host 网络；三个挂载目录都在 docker/nav 下，备份这一个目录即可
+# 说明：host 网络；三个挂载目录都在 nav/ 下，备份这一个目录即可
 
 name: myp015-nav
 
@@ -12,8 +12,8 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ../docker/nav/conf:/app/conf
-      - ../docker/nav/uploads:/app/uploads
-      - ../docker/nav/database:/app/database
+      - ./nav/conf:/app/conf
+      - ./nav/uploads:/app/uploads
+      - ./nav/database:/app/database
     environment:
       TZ: Asia/Shanghai

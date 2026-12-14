@@ -2,7 +2,7 @@
 # 启动：docker compose -f frpc.yaml up -d
 # 管理页：http://<宿主机IP>:7070（无登录认证，别映射到公网）
 # 说明：host 网络 —— localIP 可以直接写 127.0.0.1 反代宿主机服务
-# 首次启动若 docker/frpc 为空，会用内置模板生成 frpc.toml（serverAddr = 127.0.0.1，记得改）
+# 首次启动若 frpc/ 为空，会用内置模板生成 frpc.toml（serverAddr = 127.0.0.1，记得改）
 
 name: myp015-frpc
 
@@ -13,7 +13,7 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ../docker/frpc:/frp
+      - ./frpc:/frp
     environment:
       TZ: Asia/Shanghai
       WEB_PORT: 7070

@@ -107,11 +107,11 @@
 
 源码全部在 [myp015/docker-src](https://github.com/myp015/docker-src)（私有），目录名与本仓库工作流一一对应。
 
-首次部署会在仓库根生成两个运行时目录（都已 gitignore，不属于仓库内容）：`docker/` 放各服务配置，`video/` 放媒体与下载。
+首次部署会在 `compose/` 下生成运行时目录（已 gitignore，不属于仓库内容）：每个服务一个同名目录（`compose/<服务>`）放配置，`compose/video/` 放媒体与下载。
 
 ## Docker Compose 部署
 
-部署文件在 `compose/` 目录下，**一个服务一个文件，共 13 个**。每份都自包含：镜像、端口、挂载、环境变量全部写死，**没有任何 `${VAR}` 变量，也不需要 `.env`**——想改端口或路径，直接编辑对应文件里的字符串。配置结构与 [ainas.sh](https://github.com/myp015) 生成的一致：`docker/` 放配置、`video/` 放媒体、默认 `network_mode: host`。
+部署文件在 `compose/` 目录下，**一个服务一个文件，共 13 个**。每份都自包含：镜像、端口、挂载、环境变量全部写死，**没有任何 `${VAR}` 变量，也不需要 `.env`**——想改端口或路径，直接编辑对应文件里的字符串。配置结构与 [ainas.sh](https://github.com/myp015) 生成的一致：配置目录按服务名放在 yaml 旁边（`./<服务>`）、媒体放 `./video`、默认 `network_mode: host`。
 
 | 文件 | 服务 | 端口 | 容器名 |
 |---|---|---|---|
@@ -165,15 +165,17 @@ ls compose/
 
 ### 3. 建好目录
 
-配置统一落在仓库根下的 `docker/`（各文件里写的是 `../docker/...`，相对 `compose/` 解析），媒体与下载都在 `video/`。Docker 会自己建目录，但**单文件挂载必须先建文件**，否则会被建成目录导致容器起不来：
+配置目录就躺在 yaml 旁边：每个服务一个同名文件夹（`compose/nas-tools`、`compose/qbittorrent`…），媒体与下载统一放 `compose/video`。文件里写的是 `./<服务>`、`./video`，相对 `compose/` 解析。Docker 会自动建子目录，但**单文件挂载必须先建文件**，否则会被建成目录导致容器起不来：
 
 ```bash
-mkdir -p docker/{dockerpilot,dockertarupdater,env-editor/config,qbittorrent,transmission/config,emby,nas-tools,nav/{conf,uploads,database},frps,frpc,open-copy}
-mkdir -p video
-touch docker/open-copy/clipboard.db
+cd compose
+mkdir -p dockerpilot dockertarupdater emby env-editor/config frpc frps \
+         nas-tools nav/{conf,uploads,database} open-copy qbittorrent \
+         transmission/config video
+touch open-copy/clipboard.db
 ```
 
-`docker/` 是唯一需要备份的东西（配置/数据库），`video/` 是媒体和下载，`down` 掉容器两者都不会动。
+`compose/` 下这些服务目录就是唯一需要备份的东西（配置/数据库），`compose/video` 是媒体和下载，`down` 掉容器两者都不会动。
 
 ### 4. 改端口 / 路径
 
@@ -187,18 +189,18 @@ vim compose/wxchat.yaml
 |---|---|
 | 端口（host 网络） | 改容器内监听端口变量：`qbittorrent.yaml` 的 `QB_WEBUI_PORT`、`dockerpilot.yaml` 的 `APP_PORT`、`frpc.yaml` 的 `WEB_PORT`、`nas-tools.yaml` 的 `WEB_PORT`；其余服务端口写死在镜像里，改要自己打包 |
 | 端口（bridge 两个） | `open-copy.yaml` 的 `"8001:8000"`、`nginx-fancyindex.yaml` 的 `"6008:80"`，改左边即可 |
-| 配置落盘位置 | 该文件 `volumes:` 左边，如 `../docker/emby` → `/volume1/media/docker/emby` |
-| 媒体根目录 | 所有 `../video:/video` 那几行（emby / qbittorrent / transmission / nas-tools），一起改才一致 |
-| 文件站根目录 | `compose/nginx-fancyindex.yaml` 的 `../video:/www:ro`，默认就是把媒体目录只读暴露出来 |
+| 配置落盘位置 | 该文件 `volumes:` 左边，如 `./emby` → `/volume1/docker/emby` |
+| 媒体根目录 | 所有 `./video:/video` 那几行（emby / qbittorrent / transmission / nas-tools），一起改才一致 |
+| 文件站根目录 | `compose/nginx-fancyindex.yaml` 的 `./video:/www:ro`，默认就是把媒体目录只读暴露出来 |
 | 下载目录 | 容器内统一是 `/video`；transmission 还要进 WebUI 把下载路径改成 `/video` |
 | transmission 账号 | `compose/transmission.yaml` 的 `USER` / `PASS`，只在首次生成配置时写入 |
-| qBittorrent 账号 | 默认 `admin` / `Abcd.1234`，在 WebUI「设置 → WebUI」里改，或删掉 `docker/qbittorrent/qBittorrent/config/qBittorrent.conf` 重来 |
+| qBittorrent 账号 | 默认 `admin` / `Abcd.1234`，在 WebUI「设置 → WebUI」里改，或删掉 `compose/qbittorrent/qBittorrent/config/qBittorrent.conf` 重来 |
 | 运行用户 | 默认全部 root（`PUID/PGID=0`、`UID/GID=0`，与 ainas.sh 一致）；要改成普通用户就同时改几个 yaml 里的 `UID/GID` 和 `PUID/PGID` |
 | 时区 | 每个文件的 `TZ: Asia/Shanghai` |
 | Emby 海报轮播 | `compose/emby.yaml` 的 `EMBY_SWIPER: 1` → `0` |
 | NAS-Tools 自动更新 | `compose/nas-tools.yaml` 的 `NASTOOL_AUTO_UPDATE: true` → `false` |
 | 防盗链 | `compose/nginx-fancyindex.yaml` 的 `FANCYINDEX_ANTI_HOTLINK: "on"` + `FANCYINDEX_ALLOWED_REFERERS` 白名单 |
-| env-editor 要编辑的目录 | `compose/env-editor.yaml` 的 `../docker/env-editor/config:/config` 左边 |
+| env-editor 要编辑的目录 | `compose/env-editor.yaml` 的 `./env-editor/config:/config` 左边 |
 
 **最容易冲突的是 `compose/wxchat.yaml` 的宿主 80**（host 网络），被群晖 Web Station 占掉就把它改成 bridge：
 
@@ -208,7 +210,7 @@ vim compose/wxchat.yaml
       - "8080:80"
 ```
 
-> 所有 `../` 都相对 `compose/` 目录解析（compose 以编排文件所在目录为项目目录），所以在仓库根还是 `compose/` 里执行结果一致。NAS 上想更直观可以直接写绝对路径。
+> 所有 `./` 都相对 `compose/` 目录解析（compose 以编排文件所在目录为项目目录），所以在仓库根还是 `compose/` 里执行结果一致。NAS 上想更直观可以直接写绝对路径（如 `/volume1/docker/emby`）。
 
 ### 5. 启动
 
@@ -227,7 +229,7 @@ docker compose -f frps.yaml down
 for f in *.yaml; do docker compose -f "$f" up -d; done
 ```
 
-不在 `compose/` 目录里执行也行，把路径写成 `-f compose/frps.yaml`；`../docker`、`../video` 始终相对 compose 文件解析，指向的都是仓库根下的目录。
+不在 `compose/` 目录里执行也行，把路径写成 `-f compose/frps.yaml`；`./<服务>`、`./video` 始终相对 compose 文件解析，指向的都是 `compose/` 下的目录。
 
 `container_name` 已固定为 `<服务>-<端口>`（`nas-tools-3000`、`emby-8096`、`frpc-7070`…），所以 `docker logs -f emby-8096`、`docker restart nav-3002` 可以直接用，不用加项目前缀。
 
@@ -264,7 +266,7 @@ for f in *.yaml; do docker compose -f "$f" pull && docker compose -f "$f" up -d;
 ```
 
 - **nas-tools** 不用 `pull`，它的代码在容器启动时从 gitee 拉，`docker compose -f nas-tools.yaml restart` 就是更新。
-- **emby** 更新后配置保留在 `docker/emby`，但破解 patch 是构建期打进去的，换镜像即换版本。
+- **emby** 更新后配置保留在 `compose/emby`，但破解 patch 是构建期打进去的，换镜像即换版本。
 - 想固定版本就改对应 yaml 里的 image tag，例如 `myp015/embyserver:4.10.3.0`，别一直用 `latest`。
 
 ### 8. 停 / 删 / 迁移
@@ -274,17 +276,17 @@ for f in *.yaml; do docker compose -f "$f" pull && docker compose -f "$f" up -d;
 | 停掉但保留容器 | `docker compose -f emby.yaml stop` |
 | 停掉并删除容器（**数据不动**） | `docker compose -f emby.yaml down` |
 | 全部停掉 | `for f in *.yaml; do docker compose -f "$f" down; done` |
-| 删除容器 + 数据 | `down` 后 `rm -rf ../docker`（谨慎） |
+| 删除容器 + 数据 | `down` 后 `rm -rf emby/`（在 `compose/` 下，谨慎） |
 | 改过的 yaml 生效 | `docker compose -f emby.yaml up -d`（`restart` 不会重读文件） |
 | 看展开后的最终配置 | `docker compose -f emby.yaml config` |
 
-迁移到另一台机器只需拷两样东西：
+迁移到另一台机器只需拷 `compose/` 整个目录（yaml 与各服务配置目录都在里面）：
 
 ```bash
-tar czf myp015-backup.tar.gz compose docker
+tar czf myp015-backup.tar.gz compose
 ```
 
-`video/`（媒体与下载）一般单独走硬盘拷贝。
+`compose/video/`（媒体与下载）一般单独走硬盘拷贝。
 
 ### 9. 常见问题
 
@@ -295,7 +297,7 @@ tar czf myp015-backup.tar.gz compose docker
 host 网络忽略 `ports`，要么删掉它只改端口变量，要么改回 bridge 用映射。
 
 **open-copy 起来了但连不上 / `clipboard.db` 变成了目录**
-单文件挂载前文件必须存在。删掉那个目录，`touch docker/open-copy/clipboard.db` 后重新 `up -d`。
+单文件挂载前文件必须存在。删掉那个目录，`touch compose/open-copy/clipboard.db` 后重新 `up -d`。
 
 **DockerPilot / DockerTarUpdater 报 `permission denied` 读 docker.sock**
 非 root 用户跑 Docker 时容器内也要有组权限，在服务里加（数字用 `stat -c '%g' /var/run/docker.sock` 的值）：
@@ -312,7 +314,7 @@ host 网络忽略 `ports`，要么删掉它只改端口变量，要么改回 bri
 `NASTOOL_AUTO_UPDATE: false` 可跳过；`REPO_URL` 必须是可访问的 gitee 仓库（当前指向 `https://gitee.com/myp015/nas-tools.git`）。
 
 **frps 报 `exec: "/frp/frps": no such file or directory`**
-旧镜像把二进制放在 `/frp` 里，被 `-v docker/frps:/frp` 遮住了。`docker pull myp015/frps:latest` 再 `up -d` 即可（新镜像二进制在 `/usr/local/bin/frps`，模板在 `/etc/frps/frps.toml`）。应急可只挂配置文件：`-v ./docker/frps/frps.toml:/frp/frps.toml`。
+旧镜像把二进制放在 `/frp` 里，被 `-v ./compose/frps:/frp` 遮住了。`docker pull myp015/frps:latest` 再 `up -d` 即可（新镜像二进制在 `/usr/local/bin/frps`，模板在 `/etc/frps/frps.toml`）。应急可只挂配置文件：`-v ./compose/frps/frps.toml:/frp/frps.toml`。
 
 **frpc 反代宿主服务连不上**
 现在是 host 网络，`localIP: 127.0.0.1` 直接指向宿主；如果改回 bridge，就会指向容器自身。
@@ -328,7 +330,7 @@ DSM 的 Container Manager 只提供 `docker-compose`（v1），或者用「项�
 不想用 compose 的话，记住三条规则就能自己拼 `docker run`：
 
 1. **除 `open-copy`、`nginx-fancyindex` 外全部加 `--network host`** —— 容器端口就是宿主端口，不再写 `-p`。
-2. 配置挂 `./docker/<服务>`，媒体挂 `./video:/video`（路径相对执行命令的目录）。
+2. 配置挂 `./compose/<服务>`，媒体挂 `./compose/video:/video`（路径相对执行命令的目录，也就是仓库根）。
 3. 默认全部用 root 跑（`PUID/PGID=0`、`UID/GID=0`），与 `compose/` 里的写法一致。
 
 host 型（大多数服务是这个形态）：
@@ -337,17 +339,17 @@ host 型（大多数服务是这个形态）：
 docker run -d --name emby-8096 --restart always --network host \
   --privileged \
   -e UID=0 -e GID=0 -e GIDLIST=0 -e TZ=Asia/Shanghai -e EMBY_SWIPER=1 \
-  -v ./docker/emby:/config \
-  -v ./video:/video \
+  -v ./compose/emby:/config \
+  -v ./compose/video:/video \
   myp015/embyserver:latest
 ```
 
 bridge 型（只有端口撞车的那两个）：
 
 ```bash
-mkdir -p docker/open-copy && touch docker/open-copy/clipboard.db
+mkdir -p compose/open-copy && touch compose/open-copy/clipboard.db
 docker run -d --name open-copy-8001 --restart always -p 8001:8000 \
-  -v ./docker/open-copy/clipboard.db:/clipboard.db \
+  -v ./compose/open-copy/clipboard.db:/clipboard.db \
   myp015/open-copy:latest
 ```
 
@@ -356,7 +358,7 @@ docker run -d --name open-copy-8001 --restart always -p 8001:8000 \
 ```bash
 docker run -d --name dockerpilot-20250 --restart always --network host \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -v ./docker/dockerpilot:/config \
+  -v ./compose/dockerpilot:/config \
   -e APP_PORT=20250 \
   myp015/dockerpilot:latest
 ```
@@ -369,12 +371,12 @@ docker run -d --name dockerpilot-20250 --restart always --network host \
 
 - 访问 `http://<host>:3000`，首次进向导建账号。
 - 镜像只含运行时（Alpine + s6 + Python 依赖），**代码在容器启动时从 `REPO_URL` 拉**，所以升级代码用 `restart` 即可；`NASTOOL_AUTO_UPDATE: false` 可关掉自动更新。
-- `/BT_backup` 直接挂 `docker/qbittorrent/qBittorrent/data/BT_backup`，qbittorrent 的 `config` 必须整目录挂在 `docker/qbittorrent`，否则路径对不上。
+- `/BT_backup` 直接挂 `compose/qbittorrent/qBittorrent/data/BT_backup`，qbittorrent 的 `config` 必须整目录挂在 `compose/qbittorrent`，否则路径对不上。
 - 与上游发行版的一处差异：**依赖补全**。`app/message/client/slack.py` 顶层 import `slack_sdk` / `slack_bolt`，上游 `requirements.txt` 漏列，全新镜像会 `ModuleNotFoundError` 直接崩，镜像里已补装（构建期 import 校验兜底）。`010-update` 与上游一致，未做改动。
 
 ### qbittorrent（qBittorrent EE）
 
-- 访问 `http://<host>:8989`，默认 **`admin` / `Abcd.1234`**。密码只在 `/config` 首次初始化时写入，跑过旧版本的要删掉 `docker/qbittorrent/qBittorrent/config/qBittorrent.conf` 再重启，或直接在「设置 → WebUI」改。
+- 访问 `http://<host>:8989`，默认 **`admin` / `Abcd.1234`**。密码只在 `/config` 首次初始化时写入，跑过旧版本的要删掉 `compose/qbittorrent/qBittorrent/config/qBittorrent.conf` 再重启，或直接在「设置 → WebUI」改。
 - 版本由 `qBittorrent/Dockerfile` 的 `QBITTORRENT_VER` / `QBITTORRENT_EE_VER` 决定，构建时打进 tag；`QB_EE_BIN: "false"` 走标准版。
 - `QB_TRACKERS_LIST_URL` + `QB_TRACKERS_UPDATE_AUTO` 启动时拉取 tracker 列表。
 - 镜像关掉了 `CSRFProtection`、`HostHeaderValidation`、`LocalHostAuth`，**暴露公网前一定先改密码**。
@@ -383,7 +385,7 @@ docker run -d --name dockerpilot-20250 --restart always --network host \
 
 - 访问 `http://<host>:9091`，默认 `admin` / `Abcd.1234`（`USER`/`PASS` 仅首启写入 `settings.json` 时生效）。
 - 镜像是 `lscr.io/linuxserver/transmission` 的**改名镜像**，参数、目录结构与上游文档完全一致；升级走 `transmission.yml` 工作流。
-- `TRANSMISSION_WEB_HOME=/config/web` 指向自定义 WebUI，把 `transmission-web-control` 解到 `docker/transmission/config/web`；目录不存在会自动回落内置界面。
+- `TRANSMISSION_WEB_HOME=/config/web` 指向自定义 WebUI，把 `transmission-web-control` 解到 `compose/transmission/config/web`；目录不存在会自动回落内置界面。
 - 下载路径进 WebUI 后改成 `/video`，与 qbittorrent、emby 保持一致。
 
 ### emby（Emby 增强镜像）
@@ -396,7 +398,7 @@ docker run -d --name dockerpilot-20250 --restart always --network host \
 ### nav（Sun-Panel 定制版）
 
 - 访问 `http://<host>:3002`，首次进向导。
-- 前端 Vue + Go 服务 + hello_favicon 图标服务，由 supervisord 托管；配置、上传、数据库三个目录都在 `docker/nav` 下，备份一个目录即可。
+- 前端 Vue + Go 服务 + hello_favicon 图标服务，由 supervisord 托管；配置、上传、数据库三个目录都在 `compose/nav` 下，备份一个目录即可。
 
 ### dockerpilot（Docker 可视化管理平台）
 
@@ -422,13 +424,13 @@ docker run -d --name dockerpilot-20250 --restart always --network host \
 ### nginx-fancyindex（只读目录文件站）
 
 - 访问 `http://<host>:6008`（容器内固定 80，与 wxchat 冲突所以走 bridge）。
-- 主题与 `file.conf` 打进镜像，站点根固定为容器内 `/www`，默认只读挂载 `../video`，等于把媒体目录做成了可浏览的文件站。
+- 主题与 `file.conf` 打进镜像，站点根固定为容器内 `/www`，默认只读挂载 `./video`，等于把媒体目录做成了可浏览的文件站。
 - 防盗链默认关闭；`FANCYINDEX_ANTI_HOTLINK: "on"` 时用 `FANCYINDEX_ALLOWED_REFERERS` 配白名单（域名不合法会让容器启动即失败）。
 
 ### frps（内网穿透服务端）
 
 - host 网络，`3699` 直通；隧道走 TCP `remotePort` 转发时只需要这一个端口。
-- 运行配置在 `docker/frps/frps.toml`，首次启动由镜像里的 `/etc/frps/frps.toml` 模板生成（只有 `bindPort = 3699`），已有配置不会被覆盖。
+- 运行配置在 `compose/frps/frps.toml`，首次启动由镜像里的 `/etc/frps/frps.toml` 模板生成（只有 `bindPort = 3699`），已有配置不会被覆盖。
 - 要鉴权就在里面补：
 
 ```toml
@@ -442,8 +444,8 @@ auth.token = "换成你的密码"
 ### frpc（客户端 + Web 管理页）
 
 - 管理页 `http://<host>:7070`，host 网络下 `localIP` 可以直接写 `127.0.0.1` 反代宿主服务。
-- 顶部三格填服务端地址 / 端口 / Token；隧道卡片逐条增删（`tcp`/`udp` 填远程端口，`http`/`https` 填域名）；「保存并重启」写回 `docker/frpc/frpc.toml`；右下角看最近 120 行日志。
-- 首次启动若 `docker/frpc` 为空，会用内置模板生成 `frpc.toml`（`serverAddr = 127.0.0.1`，记得改）。
+- 顶部三格填服务端地址 / 端口 / Token；隧道卡片逐条增删（`tcp`/`udp` 填远程端口，`http`/`https` 填域名）；「保存并重启」写回 `compose/frpc/frpc.toml`；右下角看最近 120 行日志。
+- 首次启动若 `compose/frpc` 为空，会用内置模板生成 `frpc.toml`（`serverAddr = 127.0.0.1`，记得改）。
 - **管理页零鉴权**，只适合局域网，不要把 7070 映射到公网。
 
 ### wxchat（企业微信代理）

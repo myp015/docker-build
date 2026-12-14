@@ -3,8 +3,7 @@
 *.tar.gz
 *.zip
 
-# compose 部署产物：docker/ 放各服务配置，video/ 放媒体与下载
-# （compose/*.yaml 里写的是 ../docker、../video，相对 compose 目录解析到这两处）
+# compose 部署产物：每个服务在 compose/ 下自建同名目录存配置，video/ 放媒体与下载
+# （compose/*.yaml 里写的是 ./<服务>、./video，相对 compose 目录解析）
 .env
-docker/
-video/
+compose/*/
