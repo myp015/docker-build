@@ -13,9 +13,9 @@ services:
     network_mode: host
     privileged: true
     volumes:
-      - ./emby:/config
+      - ../emby:/config
       # 媒体根目录；多个库再补 /mnt/share2、/mnt/share3 之类
-      - ./video:/video
+      - ../video:/video
       # 需要 /dev/dri 硬解时打开（host 网络下同时要 privileged）
       # - /dev/dri:/dev/dri
     environment:

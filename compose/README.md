@@ -6,29 +6,28 @@
 
 | 约定 | 宿主机位置 | 说明 |
 |---|---|---|
-| 配置根 `$d1` | `./<服务>` | 每个服务在 `compose/` 下自建同名目录（`nas-tools`、`qbittorrent`、`emby`…），配置/数据库/缓存都在里面，**唯一需要备份的东西** |
-| 媒体根 `$d2` | `./video` | 下载、做种、媒体库，qbittorrent / transmission / nas-tools / emby 共用 |
-| 相对路径基准 | `compose/` 目录 | 写的是 `./<服务>`、`./video`，指向的就是 yaml 旁边的目录，与在哪个路径执行命令无关 |
+| 配置根 `$d1` | `../<服务>` | 仓库根下每个服务一个同名目录（与 `compose/` 里的 yaml 同名：`nas-tools`、`qbittorrent`、`emby`…），配置/数据库/缓存都在里面，**唯一需要备份的东西** |
+| 媒体根 `$d2` | `../video` | 下载、做种、媒体库，qbittorrent / transmission / nas-tools / emby 共用 |
+| 相对路径基准 | `compose/` 目录 | 写的是 `../<服务>`、`../video`，相对 yaml 所在目录解析，实际落点就是仓库根，与在哪个路径执行命令无关 |
 
-目录结构长这样（`*` 是首次 `up` 后生成的内容，已 gitignore）：
+目录结构长这样（服务目录首次 `up` 后生成，已 gitignore）：
 
 ```
-compose/
-├── nas-tools.yaml
-├── nas-tools/            ← nas-tools 的 /config
-├── qbittorrent.yaml
-├── qbittorrent/          ← qbittorrent 的 /config（含 qBittorrent/data/BT_backup）
-├── emby.yaml
-├── emby/                 ← emby 的 /config
-├── transmission.yaml
-├── transmission/config/  ← transmission 的 /config
-├── nav.yaml
+docker-build/
+├── compose/                  # 只有 yaml 和这份说明
+│   ├── nas-tools.yaml
+│   ├── qbittorrent.yaml
+│   └── ...
+├── nas-tools/                ← nas-tools 的 /config
+├── qbittorrent/              ← qbittorrent 的 /config（含 qBittorrent/data/BT_backup）
+├── emby/                     ← emby 的 /config
+├── transmission/config/      ← transmission 的 /config
 ├── nav/{conf,uploads,database}
-├── frps.yaml / frpc.yaml
-├── frps/ frpc/           ← 各自的 /frp（frps.toml / frpc.toml）
-├── open-copy.yaml
+├── env-editor/config/
 ├── open-copy/clipboard.db
-└── video/                ← 所有服务的 /video（媒体与下载）
+├── dockerpilot/  dockertarupdater/
+├── frps/  frpc/              ← 各自的 /frp（frps.toml / frpc.toml）
+└── video/                    ← 所有服务的 /video（媒体与下载）
 ```
 
 想换成 NAS 绝对路径（如 `/volume1/docker/nas-tools`、`/volume1/media`）直接把字符串替掉即可。
@@ -36,15 +35,14 @@ compose/
 ## 快速开始
 
 ```bash
-cd compose
-
-# 1. 建目录（Docker 会自动建子目录，但单文件挂载必须先建文件）
+# 1. 在仓库根建目录（Docker 会自动建子目录，但单文件挂载必须先建文件）
 mkdir -p dockerpilot dockertarupdater emby env-editor/config frpc frps \
          nas-tools nav/{conf,uploads,database} open-copy qbittorrent \
          transmission/config video
 touch open-copy/clipboard.db
 
-# 2. 起服务
+# 2. 进 compose 起服务
+cd compose
 docker compose -f nas-tools.yaml up -d
 docker compose -f qbittorrent.yaml up -d
 docker compose -f transmission.yaml up -d
@@ -57,19 +55,19 @@ for f in *.yaml; do docker compose -f "$f" up -d; done
 
 | 文件 | 容器名 | 访问地址 | 配置目录 | 默认账号 |
 |---|---|---|---|---|
-| `dockerpilot.yaml` | `dockerpilot-20250` | `http://<IP>:20250` | `./dockerpilot` | —— |
-| `dockertarupdater.yaml` | `dockertarupdater-3006` | `http://<IP>:3006` | `./dockertarupdater` | —— |
-| `env-editor.yaml` | `env-editor-8000` | `http://<IP>:8000` | `./env-editor/config` | —— |
-| `open-copy.yaml` | `open-copy-8001` | `http://<IP>:8001` | `./open-copy/clipboard.db` | —— |
-| `qbittorrent.yaml` | `qbittorrent-8989` | `http://<IP>:8989` | `./qbittorrent` | `admin` / `Abcd.1234` |
-| `transmission.yaml` | `transmission-9091` | `http://<IP>:9091` | `./transmission/config` | `admin` / `Abcd.1234` |
-| `emby.yaml` | `emby-8096` | `http://<IP>:8096` | `./emby` | 首次向导创建 |
-| `nas-tools.yaml` | `nas-tools-3000` | `http://<IP>:3000` | `./nas-tools` | 首次向导创建 |
-| `nav.yaml` | `nav-3002` | `http://<IP>:3002` | `./nav/{conf,uploads,database}` | 首次向导创建 |
-| `frps.yaml` | `frps-3699` | 无 Web 界面 | `./frps` | 无 token，公网部署前补 |
-| `frpc.yaml` | `frpc-7070` | `http://<IP>:7070` | `./frpc` | **零鉴权**，别映射公网 |
+| `dockerpilot.yaml` | `dockerpilot-20250` | `http://<IP>:20250` | `../dockerpilot` | —— |
+| `dockertarupdater.yaml` | `dockertarupdater-3006` | `http://<IP>:3006` | `../dockertarupdater` | —— |
+| `env-editor.yaml` | `env-editor-8000` | `http://<IP>:8000` | `../env-editor/config` | —— |
+| `open-copy.yaml` | `open-copy-8001` | `http://<IP>:8001` | `../open-copy/clipboard.db` | —— |
+| `qbittorrent.yaml` | `qbittorrent-8989` | `http://<IP>:8989` | `../qbittorrent` | `admin` / `Abcd.1234` |
+| `transmission.yaml` | `transmission-9091` | `http://<IP>:9091` | `../transmission/config` | `admin` / `Abcd.1234` |
+| `emby.yaml` | `emby-8096` | `http://<IP>:8096` | `../emby` | 首次向导创建 |
+| `nas-tools.yaml` | `nas-tools-3000` | `http://<IP>:3000` | `../nas-tools` | 首次向导创建 |
+| `nav.yaml` | `nav-3002` | `http://<IP>:3002` | `../nav/{conf,uploads,database}` | 首次向导创建 |
+| `frps.yaml` | `frps-3699` | 无 Web 界面 | `../frps` | 无 token，公网部署前补 |
+| `frpc.yaml` | `frpc-7070` | `http://<IP>:7070` | `../frpc` | **零鉴权**，别映射公网 |
 | `wxchat.yaml` | `wxchat-5999` | `http://<IP>:5999` | 无 | —— |
-| `nginx-fancyindex.yaml` | `nginx-fancyindex-6008` | `http://<IP>:6008` | 无（只读挂载 `./video`） | —— |
+| `nginx-fancyindex.yaml` | `nginx-fancyindex-6008` | `http://<IP>:6008` | 无（只读挂载 `../video`） | —— |
 
 ## 网络模式：10 个 host + 3 个 bridge
 
@@ -130,29 +128,32 @@ docker compose -p myp015 -f nav.yaml -f emby.yaml -f nas-tools.yaml up -d
 
 ## 逐服务要点
 
-- **nas-tools** 代码在容器启动时从 `REPO_URL` 拉取，`NASTOOL_AUTO_UPDATE: true` 时每次启动都会更新；`/BT_backup` 直接复用 `qbittorrent/qBittorrent/data/BT_backup`，所以 qbittorrent 的 `config` 必须整目录挂在 `./qbittorrent`，不能只挂 `config` 子目录。
+- **nas-tools** 代码在容器启动时从 `REPO_URL` 拉取，`NASTOOL_AUTO_UPDATE: true` 时每次启动都会更新；`/BT_backup` 直接复用 `qbittorrent/qBittorrent/data/BT_backup`，所以 qbittorrent 的 `config` 必须整目录挂在 `../qbittorrent`，不能只挂 `config` 子目录。
 - **qbittorrent** `QB_EE_BIN: "false"` 用标准版，改 `true` 走 Enhanced Edition；`QB_TRACKERS_LIST_URL` 在启动时拉取 tracker 列表。
 - **transmission** `TRANSMISSION_WEB_HOME=/config/web` 指向自定义 WebUI，把 `transmission-web-control` 解到 `transmission/config/web`；目录不存在会自动回落内置界面。下载目录进 WebUI 后改成 `/video`。
-- **emby** `privileged: true` + `UID/GID/GIDLIST=0`（与 ainas 一致）；需要核显硬解就打开注释里的 `/dev/dri`。媒体根挂的是 `./video`。
+- **emby** `privileged: true` + `UID/GID/GIDLIST=0`（与 ainas 一致）；需要核显硬解就打开注释里的 `/dev/dri`。媒体根挂的是 `../video`。
 - **nav** 三个目录都在 `nav/` 下，备份这一个目录即可。
 - **frps / frpc** 首次启动会在 `frps/`、`frpc/` 生成配置文件；frpc 是 host 网络，`localIP` 可以直接写 `127.0.0.1`。
 - **wxchat** bridge，宿主 `5999` → 容器 `80`（`http://<IP>:5999`）；要让业务侧不写端口就改 `ports` 为 `"80:80"`（宿主 80 得空着）。
 - **open-copy / nginx-fancyindex** 保持 bridge，端口映射见上表；`clipboard.db` 必须先 `touch`。
 
-## 从旧结构迁移（`docker/` + `video/` → 服务目录）
+## 从旧结构迁移（配置搬到仓库根）
 
-之前配置集中在仓库根 `docker/`、媒体在 `video/`，现在都收进 `compose/`。已有数据一条命令搬完：
+新旧结构只差一层目录，两种来源都一条命令搬完：
 
 ```bash
 cd docker-build
 
-# 配置目录：docker/nas-tools → compose/nas-tools（子结构不动，路径自然对得上）
-for d in docker/*/; do n=$(basename "$d"); mv "$d" "compose/$n"; done
-mv docker/open-copy/clipboard.db compose/open-copy/ 2>/dev/null   # 单文件也搬
+# A. 上一版把配置放在 docker/<服务>：原地去掉 docker/ 这层
+for d in docker/*/; do mv "$d" "$(basename "$d")"; done
+mv docker/open-copy/clipboard.db open-copy/ 2>/dev/null   # 单文件也搬
 rmdir docker 2>/dev/null
 
-# 媒体与下载：video/ → compose/video
-mv video compose/video
+# B. 如果数据已经落在 compose/<服务>（更早一版），搬回仓库根
+for d in compose/*/; do mv "$d" "$(basename "$d")"; done
+
+# 媒体与下载：若之前是 compose/video 也搬回仓库根
+[ -d compose/video ] && mv compose/video video
 
 # 搬完重新 up，确认挂载指向新位置
 cd compose && for f in *.yaml; do docker compose -f "$f" up -d; done
@@ -173,10 +174,10 @@ host 网络忽略 `ports`，必须删掉它并改容器内的监听端口变量�
 `NASTOOL_AUTO_UPDATE: false` 可跳过启动更新；`REPO_URL` 必须是可访问的 gitee 仓库，否则 010-update 会反复重试。
 
 **qbittorrent 能看到种子但 nas-tools 里没有**
-`./qbittorrent:/config` 这行被改成了 `./qbittorrent/config:/config`，导致 `/BT_backup` 路径对不上。
+`../qbittorrent:/config` 这行被改成了 `../qbittorrent/config:/config`，导致 `/BT_backup` 路径对不上。
 
-**配置目录建错地方 / 容器起来是空的**
-`./` 相对的是 **compose 文件所在目录**（即 `compose/`），在仓库根写 `docker compose -f compose/emby.yaml up -d` 也一样落在 `compose/emby`。
+**容器起来是空的 / 配置没落地**
+`../` 相对的是 **compose 文件所在目录**（即 `compose/`），所以 `../emby` 就是仓库根的 `emby/`。在仓库根写 `docker compose -f compose/emby.yaml up -d` 也一样，不用改路径。
 
 **`docker compose` 报名字冲突**
 先在 `-p myp015` 的项目里 `down`，再按单文件 `up`；同一个 `container_name` 不能属于两个项目。

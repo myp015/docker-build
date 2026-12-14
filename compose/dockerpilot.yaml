@@ -13,7 +13,7 @@ services:
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./dockerpilot:/config
+      - ../dockerpilot:/config
     environment:
       TZ: Asia/Shanghai
       DOCKER_SOCKET: /var/run/docker.sock

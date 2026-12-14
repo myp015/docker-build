@@ -13,7 +13,7 @@ services:
     network_mode: host
     volumes:
       # 这里是「要编辑的 app.env 所在目录」，不是程序目录；换目标就改左边
-      - ./env-editor/config:/config
+      - ../env-editor/config:/config
     environment:
       TZ: Asia/Shanghai
       ENV_ROOT: /config

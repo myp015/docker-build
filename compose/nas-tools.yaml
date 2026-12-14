@@ -13,11 +13,11 @@ services:
     network_mode: host
     volumes:
       # 整个引擎目录挂进去：配置、日志、缓存都在这里
-      - ./nas-tools:/config
+      - ../nas-tools:/config
       # 复用 qbittorrent 的种子目录
-      - ./qbittorrent/qBittorrent/data/BT_backup:/BT_backup
+      - ../qbittorrent/qBittorrent/data/BT_backup:/BT_backup
       # 媒体根目录，与 qbittorrent / transmission / emby 一致
-      - ./video:/video
+      - ../video:/video
     environment:
       TZ: Asia/Shanghai
       PUID: 0

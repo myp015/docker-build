@@ -15,7 +15,7 @@ services:
       - "6008:80"
     volumes:
       # 站点根固定为容器内 /www，只读挂载；默认直接浏览媒体目录
-      - ./video:/www:ro
+      - ../video:/www:ro
     environment:
       TZ: Asia/Shanghai
       # 防盗链：off / on；on 时白名单必须写成合法域名，否则容器启动即失败

@@ -13,7 +13,7 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ./frpc:/frp
+      - ../frpc:/frp
     environment:
       TZ: Asia/Shanghai
       WEB_PORT: 7070

@@ -12,9 +12,9 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ./transmission/config:/config
+      - ../transmission/config:/config
       # 媒体根目录；进 WebUI 后把下载目录改成 /video
-      - ./video:/video
+      - ../video:/video
     environment:
       TZ: Asia/Shanghai
       PUID: 0

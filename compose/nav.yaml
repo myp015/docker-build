@@ -12,8 +12,8 @@ services:
     restart: always
     network_mode: host
     volumes:
-      - ./nav/conf:/app/conf
-      - ./nav/uploads:/app/uploads
-      - ./nav/database:/app/database
+      - ../nav/conf:/app/conf
+      - ../nav/uploads:/app/uploads
+      - ../nav/database:/app/database
     environment:
       TZ: Asia/Shanghai

@@ -3,7 +3,20 @@
 *.tar.gz
 *.zip
 
-# compose 部署产物：每个服务在 compose/ 下自建同名目录存配置，video/ 放媒体与下载
-# （compose/*.yaml 里写的是 ./<服务>、./video，相对 compose 目录解析）
+# compose 部署产物：各服务配置目录（与 compose/ 下 yaml 同名）与 video/ 都落在仓库根
+# （compose/*.yaml 里写的是 ../<服务>、../video，相对 compose 目录解析）
 .env
-compose/*/
+/dockerpilot/
+/dockertarupdater/
+/emby/
+/env-editor/
+/frpc/
+/frps/
+/nas-tools/
+/nav/
+/nginx-fancyindex/
+/open-copy/
+/qbittorrent/
+/transmission/
+/wxchat/
+/video/
