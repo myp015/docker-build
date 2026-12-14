@@ -1,6 +1,6 @@
 # compose —— 一个服务一个文件
 
-12 份自包含的编排文件，**没有任何 `${VAR}` 变量**，端口、路径、开关全部写死。要改就直接改对应文件里的字符串，改完 `up -d` 生效（不是 `restart`）。
+13 份自包含的编排文件，**没有任何 `${VAR}` 变量**，端口、路径、开关全部写死。要改就直接改对应文件里的字符串，改完 `up -d` 生效（不是 `restart`）。
 
 | 文件 | 服务 | 宿主端口 | 容器名 | 数据目录 |
 |---|---|---|---|---|
@@ -16,6 +16,7 @@
 | `frps.yaml` | frp 内网穿透服务端 | `3699` | `frps` | `../data/frps` |
 | `frpc.yaml` | frp 客户端 + Web 管理页 | `7070` | `frpc` | `../data/frpc` |
 | `wxchat.yaml` | 企业微信 API 代理 | `80` | `wxchat` | —— |
+| `transmission.yaml` | BitTorrent 下载器（上游改名镜像） | `9091` / `51413` | `transmission` | `../data/transmission/config` |
 
 ## 用法
 
@@ -34,7 +35,7 @@ docker compose -f frps.yaml down
 # 一次起多个（显式给同一个项目名，共享网络）
 docker compose -p myp015 -f nav.yaml -f emby.yaml -f nas-tools.yaml up -d
 
-# 全量 12 个（各自独立项目，互不干扰）
+# 全量 13 个（各自独立项目，互不干扰）
 for f in *.yaml; do docker compose -f "$f" up -d; done
 ```
 
@@ -45,5 +46,6 @@ for f in *.yaml; do docker compose -f "$f" up -d; done
 - 每份文件的 `name:` 是独立项目名（`myp015-<服务>`），所以 `down` / `pull` / `up` 只作用于自己，不会把其他服务当成 orphan 删掉。合并部署时用 `-p myp015` 统一成一个项目。
 - `container_name` 全都写死，`docker logs emby`、`docker restart nav` 可以直接用。
 - `open-copy.yaml` 的单文件挂载要求宿主文件先存在：`mkdir -p ../data/open-copy && touch ../data/open-copy/clipboard.db`。
+- `transmission.yaml` 的账号密码写在 `USER` / `PASS`，只在首次生成 `settings.json` 时生效；`../watch` 目录下丢 `.torrent` 会自动开下，不需要就删掉那行挂载。
 - `frpc.yaml` 要反代宿主机服务时，注释掉 `ports`、打开 `network_mode: host`。
 - 各文件都没有设置 `logging`，容器日志走 Docker 默认的 `json-file` 且**不轮转**。想限制大小就在宿主机 `/etc/docker/daemon.json` 里全局配 `log-opts`，或在单个文件里补 `logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}`。

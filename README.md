@@ -6,7 +6,7 @@
 
 > 为什么拆开：本仓库是公开的，Actions 分钟数不占私有额度，双架构构建很吃时间；源码放私有库只管存放，不跑任何流水线。
 
-> 部署看 [Docker Compose 部署](#docker-compose-部署)（`compose/` 目录下一个服务一个文件，共 12 个），单个容器跑法见文末 [单容器运行](#单容器运行)。
+> 部署看 [Docker Compose 部署](#docker-compose-部署)（`compose/` 目录下一个服务一个文件，共 13 个），单个容器跑法见文末 [单容器运行](#单容器运行)。
 
 ## 项目一览
 
@@ -87,7 +87,7 @@
 │   ├── nas-tools.yml
 │   ├── transmission.yml        # 上游镜像改名，不构建
 │   └── wxchat.yml
-├── compose/               # 部署编排：一个服务一个文件，共 12 个（不参与构建）
+├── compose/               # 部署编排：一个服务一个文件，共 13 个（不参与构建）
 │   ├── README.md               # 文件/端口/容器名对照表
 │   ├── dockerpilot.yaml
 │   ├── dockertarupdater.yaml
@@ -100,6 +100,7 @@
 │   ├── nav.yaml
 │   ├── frps.yaml
 │   ├── frpc.yaml
+│   ├── transmission.yaml
 │   └── wxchat.yaml
 └── README.md
 ```
@@ -108,7 +109,7 @@
 
 ## Docker Compose 部署
 
-部署文件在 `compose/` 目录下，**一个服务一个文件，共 12 个**。每份都自包含：镜像、端口、挂载、环境变量全部写死，**没有任何 `${VAR}` 变量，也不需要 `.env`**——想改端口或路径，直接编辑对应文件里的字符串。
+部署文件在 `compose/` 目录下，**一个服务一个文件，共 13 个**。每份都自包含：镜像、端口、挂载、环境变量全部写死，**没有任何 `${VAR}` 变量，也不需要 `.env`**——想改端口或路径，直接编辑对应文件里的字符串。
 
 | 文件 | 服务 | 宿主端口 | 容器名 |
 |---|---|---|---|
@@ -124,6 +125,7 @@
 | `compose/frps.yaml` | frp 内网穿透服务端 | `3699` | `frps` |
 | `compose/frpc.yaml` | frp 客户端 + Web 管理页 | `7070` | `frpc` |
 | `compose/wxchat.yaml` | 企业微信代理 | `80` | `wxchat` |
+| `compose/transmission.yaml` | BitTorrent 下载器（上游改名镜像） | `9091` / `51413` | `transmission` |
 
 服务之间没有依赖，默认端口已互相错开，全起也不冲突。每份文件的 `name:` 是独立项目名（`myp015-<服务>`），单文件 `up` / `down` / `pull` 只作用于自己，不会把别的服务当 orphan 清掉。
 
@@ -162,8 +164,8 @@ ls compose/
 所有容器的数据统一落在仓库根下的 `data/`（各文件里写的是 `../data/...`，相对 `compose/` 解析）。Docker 会自己建目录，但**单文件挂载必须先建文件**，否则会被建成目录导致容器起不来：
 
 ```bash
-mkdir -p data/{dockerpilot/config,dockertarupdater,env-editor/config,qbittorrent/config,emby/config,nas-tools/config,nav/{conf,uploads,database},frps,frpc}
-mkdir -p data/open-copy downloads media www
+mkdir -p data/{dockerpilot/config,dockertarupdater,env-editor/config,qbittorrent/config,emby/config,nas-tools/config,nav/{conf,uploads,database},frps,frpc,transmission/config}
+mkdir -p data/open-copy downloads media www watch
 touch data/open-copy/clipboard.db
 ```
 
@@ -182,7 +184,8 @@ vim compose/wxchat.yaml
 | 宿主端口 | 该文件 `ports:` 左边，如 `"20250:20250"` → `"25000:20250"`（容器侧不动）。**DockerPilot 例外**：`APP_PORT` 要跟着一起改 |
 | 数据落盘位置 | 该文件 `volumes:` 左边，如 `../data/emby/config` → `/volume1/docker/emby/config` |
 | 媒体库 | `compose/emby.yaml` 的 `../media:/mnt/share1`，多库再加 `/mnt/share2` |
-| 下载目录 | `compose/qbittorrent.yaml` 的 `../downloads:/video`（镜像内 `SavePath=/video`） |
+| 下载目录 | `compose/qbittorrent.yaml` 的 `../downloads:/video`（镜像内 `SavePath=/video`）；`compose/transmission.yaml` 的 `../downloads:/downloads` |
+| transmission 账号 | `compose/transmission.yaml` 的 `USER` / `PASS`，只在首次生成配置时写入 |
 | 文件站根目录 | `compose/nginx-fancyindex.yaml` 的 `../www:/www:ro` |
 | 运行用户 | `qbittorrent.yaml` / `emby.yaml` 的 `UID`/`GID`；`nas-tools.yaml` 的 `PUID`/`PGID`（SSH 里 `id` 查看自己的） |
 | 时区 | 每个文件的 `TZ: Asia/Shanghai` |
@@ -208,7 +211,7 @@ docker compose -f frps.yaml ps
 docker compose -f frps.yaml logs -f
 docker compose -f frps.yaml down
 
-# 全量 12 个（每份文件各自一个项目，互不干扰）
+# 全量 13 个（每份文件各自一个项目，互不干扰）
 for f in *.yaml; do docker compose -f "$f" up -d; done
 ```
 
@@ -525,6 +528,30 @@ docker run -d \
 ```
 
 浏览器打开 `http://<host>` 显示「微信代理搭建成功」即就绪，业务侧把企微 API 地址指向 `http://<host>` 即可。
+
+### transmission（BT 下载器）
+
+`myp015/transmission` 是 `lscr.io/linuxserver/transmission` 的改名镜像（工作流原样复制，digest 不变），因此参数、目录结构与上游文档完全一致。
+
+```bash
+docker run -d \
+  --name transmission \
+  --restart unless-stopped \
+  -p 9091:9091 \
+  -p 51413:51413 \
+  -p 51413:51413/udp \
+  -e TZ=Asia/Shanghai \
+  -e PUID=1000 \
+  -e PGID=1000 \
+  -e USER=admin \
+  -e PASS=Abcd.1234 \
+  -v ./transmission/config:/config \
+  -v ./downloads:/downloads \
+  -v ./watch:/watch \
+  myp015/transmission:latest
+```
+
+打开 `http://<host>:9091`，默认 `admin` / `Abcd.1234`（`USER`/`PASS` 只在首次生成 `settings.json` 时生效，之后以 WebUI 里改的为准）。`/watch` 目录丢 `.torrent` 会自动开始下载。升级镜像用 `docker compose -f transmission.yaml pull && up -d`，也可以在 Actions 里重跑 `transmission.yml` 同步上游新版。
 
 ## 致谢
 
