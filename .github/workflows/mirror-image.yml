@@ -12,15 +12,21 @@ name: mirror-image
 #       - 源是多架构 manifest list → platforms=all 时整份复制（digest 全部保留）；
 #         填 platforms 可只保留指定平台（如 amd64 或 linux/amd64,linux/arm64），
 #         用 docker buildx imagetools create 按子 manifest digest 重新组装
+#   * 标签：
+#       - source_image 只写仓库地址（或写 :latest / :auto）时，自动拉取源仓库的
+#         latest 和最新版本号 tag（按数字版本比较，如 1.2.10 > 1.2.9），两个 tag 都同步
+#       - source_image 指定其他 tag（如 :1.2.3）时只同步该 tag
+#       - 源只写 @sha256:... digest 时按 digest 同步，dest_tag 留空默认落到 latest
+#       - dest_tag 留空 = 目标 tag 与源 tag 相同；多 tag 时只覆盖 latest，版本 tag 保持原名
 #   * 触发：Actions → mirror-image → Run workflow
-#     示例：source_image = lscr.io/linuxserver/transmission:latest
+#     示例：source_image = lscr.io/linuxserver/transmission
 #           source_image = ghcr.io/owner/app:1.2.3  dest_name = app  dest_tag = latest
 
 on:
   workflow_dispatch:
     inputs:
       source_image:
-        description: '源镜像地址，如 nginx:1.27 / ghcr.io/org/app:latest / registry.example.com:5000/ns/app:tag（可带 @sha256:...）'
+        description: '源镜像地址：只写仓库自动拉取 latest + 最新版本 tag，也可指定 tag 或 @sha256:...'
         required: true
         type: string
       dest_name:
@@ -29,7 +35,7 @@ on:
         default: ''
         type: string
       dest_tag:
-        description: '目标 tag（留空 = 与源 tag 相同；源只写 digest 时必须填写）'
+        description: '目标 tag（留空 = 与源 tag 相同；多 tag 时只覆盖 latest）'
         required: false
         default: ''
         type: string
@@ -73,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, re, sys
+          import json, os, re, sys
 
           def fail(msg):
               print(f"::error::{msg}", file=sys.stderr)
@@ -113,14 +119,12 @@ jobs:
           last = repo.rsplit("/", 1)[-1]
           if ":" in last:
               repo, tag = repo.rsplit(":", 1)
-          if not tag:
-              tag = "latest"
 
-          # 源引用：始终带上解析出的 tag；若给了 digest 则按 digest 拉取（更精确）
-          if digest:
-              src_plain = f"{registry}/{repo}@{digest}"
-          else:
-              src_plain = f"{registry}/{repo}:{tag}"
+          if tag.lower() == "auto":
+              tag = ""
+          # 未指定 tag / latest / auto：自动拉取 latest 与最新版本 tag
+          auto_mode = (not digest) and (not tag or tag == "latest")
+          explicit_tag = "" if (not tag or tag == "latest") else tag
 
           dest_name = (os.environ.get("IN_DEST_NAME") or "").strip()
           if dest_name.lower().startswith("myp015/"):
@@ -131,34 +135,28 @@ jobs:
           if not re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", dest_name):
               fail(f"目标仓库名不合法：{dest_name}（只允许小写字母、数字和 . _ -）")
 
-          dest_tag = (os.environ.get("IN_DEST_TAG") or "").strip()
-          if not dest_tag:
-              dest_tag = tag if not digest or tag else ""
-          if not dest_tag:
-              dest_tag = "latest"
-          if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", dest_tag):
-              fail(f"目标 tag 不合法：{dest_tag}")
-
-          namespace = os.environ.get("DEST_NAMESPACE", "myp015")
-          dest_plain = f"{namespace}/{dest_name}:{dest_tag}"
-
           out = {
-              "src_plain": src_plain,
               "src_repo": f"{registry}/{repo}",
               "src_registry": registry,
-              "src_tag": tag,
               "src_digest": digest,
-              "dest_plain": dest_plain,
+              "auto_mode": "true" if auto_mode else "false",
+              "explicit_tag": explicit_tag,
+              "dest_repo": f"{os.environ.get('DEST_NAMESPACE', 'myp015')}/{dest_name}",
               "dest_name": dest_name,
-              "dest_tag": dest_tag,
+              "dest_tag_input": (os.environ.get("IN_DEST_TAG") or "").strip(),
               "platforms_input": (os.environ.get("IN_PLATFORMS") or "").strip(),
           }
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               for k, v in out.items():
                   f.write(f"{k}={v}\n")
 
-          print(f"源镜像：{src_plain}")
-          print(f"目标镜像：{dest_plain}")
+          if digest:
+              print(f"源仓库：{out['src_repo']}@{digest}（按 digest 同步）")
+          elif auto_mode:
+              print(f"源仓库：{out['src_repo']}（自动同步 latest + 最新版本 tag）")
+          else:
+              print(f"源镜像：{out['src_repo']}:{explicit_tag}")
+          print(f"目标仓库：{out['dest_repo']}")
           print(f"平台参数：{out['platforms_input'] or 'all'}")
           PY
 
@@ -198,10 +196,116 @@ jobs:
             echo "未提供源仓库凭据，按公开库拉取 $SRC_REGISTRY"
           fi
 
-      - name: Plan platforms
-        id: plan
+      - name: Resolve source tags
+        id: tags
         env:
-          SRC_PLAIN: ${{ steps.ref.outputs.src_plain }}
+          SRC_REPO: ${{ steps.ref.outputs.src_repo }}
+          SRC_DIGEST: ${{ steps.ref.outputs.src_digest }}
+          AUTO_MODE: ${{ steps.ref.outputs.auto_mode }}
+          EXPLICIT_TAG: ${{ steps.ref.outputs.explicit_tag }}
+          DEST_REPO: ${{ steps.ref.outputs.dest_repo }}
+          DEST_TAG_INPUT: ${{ steps.ref.outputs.dest_tag_input }}
+        run: |
+          set -euo pipefail
+          export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+          def check_dest_tag(t):
+              if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", t):
+                  fail(f"目标 tag 不合法：{t}")
+              return t
+
+          src_repo = os.environ["SRC_REPO"]
+          digest = os.environ.get("SRC_DIGEST", "")
+          auto_mode = os.environ.get("AUTO_MODE") == "true"
+          explicit_tag = os.environ.get("EXPLICIT_TAG", "")
+          dest_repo = os.environ["DEST_REPO"]
+          dest_tag_input = os.environ.get("DEST_TAG_INPUT", "")
+
+          refs = []
+          if digest:
+              base_tag = explicit_tag or "latest"
+              dest_tag = check_dest_tag(dest_tag_input or base_tag)
+              refs.append({
+                  "src_ref": f"{src_repo}@{digest}",
+                  "src_repo": src_repo,
+                  "src_tag": explicit_tag,
+                  "dest": f"{dest_repo}:{dest_tag}",
+                  "dest_tag": dest_tag,
+              })
+          elif auto_mode:
+              p = subprocess.run(
+                  ["skopeo", "list-tags", f"docker://{src_repo}"],
+                  capture_output=True, text=True,
+              )
+              if p.returncode != 0:
+                  fail(f"无法列出源仓库 tag：{p.stderr.strip()}")
+              tags = (json.loads(p.stdout or "{}").get("Tags") or [])
+
+              def version_key(t):
+                  # 支持 v1.2.3、1.2.3、1.2.3-r0-ls123 等；日期/纯数字单段不当版本号
+                  m = re.fullmatch(r"v?(\d+(?:\.\d+)+)(?:[-._+][0-9A-Za-z][0-9A-Za-z._-]*)?", t)
+                  if not m:
+                      return None
+                  nums = tuple(int(x) for x in m.group(1).split("."))
+                  plain = 1 if re.fullmatch(r"v?\d+(?:\.\d+)+", t) else 0
+                  return (nums, plain, -len(t), t)
+
+              chosen = []
+              if "latest" in tags:
+                  chosen.append("latest")
+              versions = [t for t in tags if version_key(t) is not None]
+              if versions:
+                  newest = max(versions, key=version_key)
+                  if newest not in chosen:
+                      chosen.append(newest)
+              if not chosen:
+                  fail("源仓库既没有 latest 也没有可识别的版本号 tag")
+
+              for t in chosen:
+                  if t == "latest":
+                      dt = check_dest_tag(dest_tag_input or "latest")
+                  else:
+                      # 版本 tag 保持原名，避免与 latest 的目标 tag 冲突
+                      dt = check_dest_tag(t)
+                  refs.append({
+                      "src_ref": f"{src_repo}:{t}",
+                      "src_repo": src_repo,
+                      "src_tag": t,
+                      "dest": f"{dest_repo}:{dt}",
+                      "dest_tag": dt,
+                  })
+              print(f"源仓库共 {len(tags)} 个 tag，同步：{', '.join(chosen)}")
+          else:
+              src_tag = explicit_tag or "latest"
+              dest_tag = check_dest_tag(dest_tag_input or src_tag)
+              refs.append({
+                  "src_ref": f"{src_repo}:{src_tag}",
+                  "src_repo": src_repo,
+                  "src_tag": src_tag,
+                  "dest": f"{dest_repo}:{dest_tag}",
+                  "dest_tag": dest_tag,
+              })
+
+          seen = set()
+          for r in refs:
+              if r["dest"] in seen:
+                  fail(f"目标 tag 重复：{r['dest']}（dest_tag 与自动选出的版本 tag 冲突，请手动指定源 tag）")
+              seen.add(r["dest"])
+              print(f"同步：{r['src_ref']} → {r['dest']}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("refs_json=" + json.dumps(refs, ensure_ascii=False, separators=(",", ":")) + "\n")
+          PY
+
+      - name: Plan platforms
+        env:
+          REFS_JSON: ${{ steps.tags.outputs.refs_json }}
           PLATFORMS_INPUT: ${{ steps.ref.outputs.platforms_input }}
         run: |
           set -euo pipefail
@@ -213,15 +317,6 @@ jobs:
               print(f"::error::{msg}", file=sys.stderr)
               sys.exit(1)
 
-          src = os.environ["SRC_PLAIN"]
-          p = subprocess.run(
-              ["skopeo", "inspect", "--raw", f"docker://{src}"],
-              capture_output=True, text=True,
-          )
-          if p.returncode != 0:
-              fail(f"无法读取源镜像清单：{p.stderr.strip()}")
-          raw = json.loads(p.stdout or "{}")
-
           def pkey(pf):
               os_name = (pf.get("os") or "").strip()
               arch = (pf.get("architecture") or "").strip()
@@ -232,142 +327,145 @@ jobs:
                   variant = ""  # arm64/v8、amd64/v1 统一成 os/arch
               return f"{os_name}/{arch}" + (f"/{variant}" if variant else "")
 
-          is_list = isinstance(raw.get("manifests"), list)
-          platforms = []  # [{key, os, arch, variant, digest}]
-          if is_list:
-              for m in raw["manifests"]:
-                  ann = m.get("annotations") or {}
-                  if ann.get("vnd.docker.reference.type") == "attestation-manifest":
-                      continue
-                  pf = m.get("platform") or {}
-                  key = pkey(pf)
-                  if not key:
-                      continue
-                  platforms.append({
-                      "key": key,
-                      "os": pf.get("os"),
-                      "arch": pf.get("architecture"),
-                      "variant": pf.get("variant") or "",
-                      "digest": m.get("digest"),
-                      "mediaType": m.get("mediaType", ""),
-                  })
-              if not platforms:
-                  fail("源镜像是 manifest list，但未解析到可用平台")
-          else:
-              # 单架构镜像：用 skopeo inspect 读 config 拿 os/arch
-              q = subprocess.run(
-                  ["skopeo", "inspect", f"docker://{src}"],
+          refs = json.loads(os.environ["REFS_JSON"])
+          req_raw = (os.environ.get("PLATFORMS_INPUT") or "").strip().lower()
+          plans = []
+
+          for ref in refs:
+              src = ref["src_ref"]
+              p = subprocess.run(
+                  ["skopeo", "inspect", "--raw", f"docker://{src}"],
                   capture_output=True, text=True,
               )
-              info = json.loads(q.stdout or "{}") if q.returncode == 0 else {}
-              os_name = info.get("Os") or "linux"
-              arch = info.get("Architecture") or "unknown"
-              variant = info.get("Variant") or ""
-              key = f"{os_name}/{arch}" + (f"/{variant}" if variant and arch not in ("amd64", "arm64") else "")
-              platforms.append({
-                  "key": key,
-                  "os": os_name,
-                  "arch": arch,
-                  "variant": variant,
-                  "digest": "",
-                  "mediaType": raw.get("mediaType", ""),
-              })
+              if p.returncode != 0:
+                  fail(f"无法读取源镜像清单 {src}：{p.stderr.strip()}")
+              raw = json.loads(p.stdout or "{}")
 
-          req_raw = (os.environ.get("PLATFORMS_INPUT") or "").strip().lower()
-          if not req_raw or req_raw in ("all", "*"):
-              mode = "list" if is_list else "single"
-              selected = platforms
-          else:
-              reqs = [x for x in re.split(r"[,\s]+", req_raw) if x]
-              norm_reqs = []
-              for r in reqs:
-                  if "/" not in r:
-                      r = "linux/" + r
-                  norm_reqs.append(r)
-              selected = []
-              for r in norm_reqs:
-                  matched = [x for x in platforms if x["key"] == r]
-                  if not matched and r.count("/") == 1:
-                      matched = [x for x in platforms if x["key"].startswith(r + "/")]
-                  if not matched:
-                      avail = ", ".join(x["key"] for x in platforms)
-                      fail(f"源镜像没有平台 {r}，可用平台：{avail}")
-                  for m in matched:
-                      if m not in selected:
-                          selected.append(m)
-              if not is_list:
-                  mode = "single"
-              elif len(selected) == len(platforms):
-                  mode = "list"
+              is_list = isinstance(raw.get("manifests"), list)
+              platforms = []  # [{key, os, arch, variant, digest}]
+              if is_list:
+                  for m in raw["manifests"]:
+                      ann = m.get("annotations") or {}
+                      if ann.get("vnd.docker.reference.type") == "attestation-manifest":
+                          continue
+                      pf = m.get("platform") or {}
+                      key = pkey(pf)
+                      if not key:
+                          continue
+                      platforms.append({
+                          "key": key,
+                          "os": pf.get("os"),
+                          "arch": pf.get("architecture"),
+                          "variant": pf.get("variant") or "",
+                          "digest": m.get("digest"),
+                          "mediaType": m.get("mediaType", ""),
+                      })
+                  if not platforms:
+                      fail(f"源镜像 {src} 是 manifest list，但未解析到可用平台")
               else:
-                  mode = "subset"
+                  # 单架构镜像：用 skopeo inspect 读 config 拿 os/arch
+                  q = subprocess.run(
+                      ["skopeo", "inspect", f"docker://{src}"],
+                      capture_output=True, text=True,
+                  )
+                  info = json.loads(q.stdout or "{}") if q.returncode == 0 else {}
+                  os_name = info.get("Os") or "linux"
+                  arch = info.get("Architecture") or "unknown"
+                  variant = info.get("Variant") or ""
+                  key = f"{os_name}/{arch}" + (f"/{variant}" if variant and arch not in ("amd64", "arm64") else "")
+                  platforms.append({
+                      "key": key,
+                      "os": os_name,
+                      "arch": arch,
+                      "variant": variant,
+                      "digest": "",
+                      "mediaType": raw.get("mediaType", ""),
+                  })
 
-          plan = {
-              "mode": mode,
-              "is_list": is_list,
-              "source_platforms": platforms,
-              "selected": selected,
-          }
-          path = os.path.join(os.environ["RUNNER_TEMP"], "mirror-plan.json")
+              if not req_raw or req_raw in ("all", "*"):
+                  mode = "list" if is_list else "single"
+                  selected = platforms
+              else:
+                  reqs = [x for x in re.split(r"[,\s]+", req_raw) if x]
+                  norm_reqs = []
+                  for r in reqs:
+                      if "/" not in r:
+                          r = "linux/" + r
+                      norm_reqs.append(r)
+                  selected = []
+                  for r in norm_reqs:
+                      matched = [x for x in platforms if x["key"] == r]
+                      if not matched and r.count("/") == 1:
+                          matched = [x for x in platforms if x["key"].startswith(r + "/")]
+                      if not matched:
+                          avail = ", ".join(x["key"] for x in platforms)
+                          fail(f"源镜像 {src} 没有平台 {r}，可用平台：{avail}")
+                      for m in matched:
+                          if m not in selected:
+                              selected.append(m)
+                  if not is_list:
+                      mode = "single"
+                  elif len(selected) == len(platforms):
+                      mode = "list"
+                  else:
+                      mode = "subset"
+
+              plans.append({
+                  "src_ref": src,
+                  "src_repo": ref["src_repo"],
+                  "src_tag": ref["src_tag"],
+                  "dest": ref["dest"],
+                  "dest_tag": ref["dest_tag"],
+                  "mode": mode,
+                  "is_list": is_list,
+                  "source_platforms": platforms,
+                  "selected": selected,
+              })
+              print(f"[{ref['dest_tag']}] 源平台：{', '.join(x['key'] for x in platforms)}")
+              print(f"[{ref['dest_tag']}] 保留平台：{', '.join(x['key'] for x in selected)}")
+              print(f"[{ref['dest_tag']}] 复制模式：{mode}")
+
+          path = os.path.join(os.environ["RUNNER_TEMP"], "mirror-plans.json")
           with open(path, "w", encoding="utf-8") as f:
-              json.dump(plan, f, ensure_ascii=False, indent=1)
-
-          print(f"源平台：{', '.join(x['key'] for x in platforms)}")
-          print(f"保留平台：{', '.join(x['key'] for x in selected)}")
-          print(f"复制模式：{mode}")
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"mode={mode}\n")
-              f.write("selected_keys=" + ",".join(x["key"] for x in selected) + "\n")
-              f.write("selected_digests=" + ",".join(x["digest"] for x in selected if x["digest"]) + "\n")
+              json.dump(plans, f, ensure_ascii=False, indent=1)
           PY
 
       - name: Mirror image
-        env:
-          MODE: ${{ steps.plan.outputs.mode }}
-          SRC_PLAIN: ${{ steps.ref.outputs.src_plain }}
-          DEST_PLAIN: ${{ steps.ref.outputs.dest_plain }}
-          SRC_REPO: ${{ steps.ref.outputs.src_repo }}
-          SRC_DIGEST: ${{ steps.ref.outputs.src_digest }}
-          DEST_TAG: ${{ steps.ref.outputs.dest_tag }}
         run: |
           set -euo pipefail
           export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
+          python3 - <<'PY'
+          import json, os, subprocess, sys
 
-          if [ "$MODE" = "single" ]; then
-            echo "单架构镜像，直接复制 manifest"
-            SRC_REF="docker://$SRC_PLAIN"
-            [ -z "$SRC_DIGEST" ] || SRC_REF="docker://$SRC_REPO@$SRC_DIGEST"
-            skopeo copy --retry-times 3 "$SRC_REF" "docker://$DEST_PLAIN"
-          elif [ "$MODE" = "list" ]; then
-            echo "多架构镜像，整份复制（保留全部子 manifest digest）"
-            skopeo copy --all --preserve-digests --retry-times 3 \
-              "docker://$SRC_PLAIN" "docker://$DEST_PLAIN"
-          else
-            echo "多架构镜像，按指定平台挑选子 manifest 重建清单"
-            mapfile -t DIGESTS < <(python3 -c '
-          import json, os
-          plan = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "mirror-plan.json")))
-          for x in plan["selected"]:
-              if x["digest"]:
-                  print(x["digest"])
-          ')
-            if [ "${#DIGESTS[@]}" -eq 0 ]; then
-              echo "::error::没有解析到可复制的子 manifest digest" >&2
-              exit 1
-            fi
-            args=()
-            for d in "${DIGESTS[@]}"; do
-              args+=("$SRC_REPO@$d")
-            done
-            docker buildx imagetools create --tag "$DEST_PLAIN" "${args[@]}"
-          fi
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+          plans = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "mirror-plans.json")))
+          for plan in plans:
+              src = plan["src_ref"]
+              dest = plan["dest"]
+              mode = plan["mode"]
+              print(f"=== {src} → {dest}（{mode}）===")
+              if mode == "single":
+                  cmd = ["skopeo", "copy", "--retry-times", "3",
+                         f"docker://{src}", f"docker://{dest}"]
+              elif mode == "list":
+                  cmd = ["skopeo", "copy", "--all", "--preserve-digests", "--retry-times", "3",
+                         f"docker://{src}", f"docker://{dest}"]
+              else:
+                  digests = [x["digest"] for x in plan["selected"] if x["digest"]]
+                  if not digests:
+                      fail(f"没有解析到可复制的子 manifest digest：{src}")
+                  cmd = ["docker", "buildx", "imagetools", "create", "--tag", dest]
+                  cmd += [f"{plan['src_repo']}@{d}" for d in digests]
+              print("+ " + " ".join(cmd))
+              p = subprocess.run(cmd)
+              if p.returncode != 0:
+                  fail(f"同步失败：{src} → {dest}")
+          PY
 
       - name: Verify digests
-        env:
-          SRC_PLAIN: ${{ steps.ref.outputs.src_plain }}
-          DEST_PLAIN: ${{ steps.ref.outputs.dest_plain }}
-          SRC_REPO: ${{ steps.ref.outputs.src_repo }}
         run: |
           set -euo pipefail
           export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
@@ -413,46 +511,54 @@ jobs:
               layers = [l.get("digest", "") for l in (doc.get("layers") or [])]
               return "single", {"single": cfg + "|" + ",".join(layers)}
 
-          plan = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "mirror-plan.json")))
-          src_type, src_map = extract(raw_inspect(os.environ["SRC_PLAIN"]))
-          dst_type, dst_map = extract(raw_inspect(os.environ["DEST_PLAIN"]))
+          plans = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "mirror-plans.json")))
+          sections = []
+          all_ok = True
 
-          selected = [x["key"] for x in plan["selected"]]
-          if src_type == "single":
-              ok = src_map == dst_map and dst_type == "single"
-              rows = [("single", src_map.get("single", ""), dst_map.get("single", ""), ok)]
-          else:
-              rows = []
-              ok = src_type == "list" and dst_type == "list"
-              for k in selected:
-                  s = src_map.get(k, "")
-                  t = dst_map.get(k, "")
-                  same = bool(s) and s == t
-                  rows.append((k, s, t, same))
-                  ok = ok and same
-              extra = set(dst_map) - set(src_map)
-              if extra:
-                  ok = False
-                  for k in sorted(extra):
-                      rows.append((k, "-", dst_map.get(k, ""), False))
+          for plan in plans:
+              src = plan["src_ref"]
+              dest = plan["dest"]
+              src_type, src_map = extract(raw_inspect(src))
+              dst_type, dst_map = extract(raw_inspect(dest))
 
-          lines = ["| 平台 | 源 digest | 目标 digest | 一致 |", "|---|---|---|---|"]
-          for k, s, t, same in rows:
-              lines.append(
-                  f"| {k} | `{s[:19]}…` | `{t[:19]}…` | {'✅' if same else '❌'} |"
-              )
-          body = "\n".join([
-              f"- 源镜像：`{os.environ['SRC_PLAIN']}`",
-              f"- 目标镜像：`{os.environ['DEST_PLAIN']}`",
-              f"- 复制模式：`{plan['mode']}`",
-              "",
-              *lines,
-          ])
-          print(body)
+              selected = [x["key"] for x in plan["selected"]]
+              if src_type == "single":
+                  ok = src_map == dst_map and dst_type == "single"
+                  rows = [("single", src_map.get("single", ""), dst_map.get("single", ""), ok)]
+              else:
+                  rows = []
+                  ok = src_type == "list" and dst_type == "list"
+                  for k in selected:
+                      s = src_map.get(k, "")
+                      t = dst_map.get(k, "")
+                      same = bool(s) and s == t
+                      rows.append((k, s, t, same))
+                      ok = ok and same
+                  extra = set(dst_map) - set(src_map)
+                  if extra:
+                      ok = False
+                      for k in sorted(extra):
+                          rows.append((k, "-", dst_map.get(k, ""), False))
+
+              lines = ["| 平台 | 源 digest | 目标 digest | 一致 |", "|---|---|---|---|"]
+              for k, s, t, same in rows:
+                  lines.append(
+                      f"| {k} | `{s[:19]}…` | `{t[:19]}…` | {'✅' if same else '❌'} |"
+                  )
+              print(f"=== {src} → {dest}（{plan['mode']}）===")
+              print("\n".join(lines))
+              sections.append("\n".join([
+                  f"### `{src}` → `{dest}`（{plan['mode']}）",
+                  "",
+                  *lines,
+              ]))
+              all_ok = all_ok and ok
+
+          body = "## 镜像改名同步结果\n\n" + "\n\n".join(sections)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-              f.write("## 镜像改名同步结果\n\n" + body + "\n")
+              f.write(body + "\n")
 
-          if not ok:
+          if not all_ok:
               fail("目标镜像与源镜像 digest 不一致")
-          print("digest 全部一致")
+          print("全部 digest 一致")
           PY
