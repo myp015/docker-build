@@ -4,8 +4,9 @@ name: mirror-image
 #
 #   * 不重新构建：用 skopeo 原样复制（保留全部层与子 manifest digest），
 #     源镜像是什么架构就同步什么架构
-#   * 支持公有库和私有库：私有库在触发时填 source_username / source_password，
-#     或预先配置仓库 secrets：SOURCE_REGISTRY_USERNAME / SOURCE_REGISTRY_PASSWORD
+#   * 支持公有库和私有库：默认复用仓库已有的 secrets.DOCKER_USERNAME /
+#     secrets.DOCKER_PASSWORD（兼容 DOCKERHUB_*）登录源仓库与目标 Docker Hub；
+#     源仓库账号不同时可在触发时填 source_username / source_password 覆盖
 #   * 支持单架构与多架构：
 #       - 源是单架构镜像 → 直接复制单 manifest
 #       - 源是多架构 manifest list → platforms=all 时整份复制（digest 全部保留）；
@@ -38,12 +39,12 @@ on:
         default: 'all'
         type: string
       source_username:
-        description: '源仓库用户名（私有库需要；公开库留空）'
+        description: '源仓库用户名（留空 = 使用已有 secrets.DOCKER_USERNAME）'
         required: false
         default: ''
         type: string
       source_password:
-        description: '源仓库密码/Token（私有库需要；建议用 secrets.SOURCE_REGISTRY_PASSWORD）'
+        description: '源仓库密码/Token（留空 = 使用已有 secrets.DOCKER_PASSWORD）'
         required: false
         default: ''
         type: string
@@ -56,8 +57,9 @@ jobs:
     name: mirror ${{ inputs.source_image }}
     runs-on: ubuntu-latest
     env:
-      SRC_USER: ${{ inputs.source_username || secrets.SOURCE_REGISTRY_USERNAME }}
-      SRC_PASS: ${{ inputs.source_password || secrets.SOURCE_REGISTRY_PASSWORD }}
+      SRC_USER: ${{ inputs.source_username || secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+      SRC_PASS: ${{ inputs.source_password || secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+      SRC_EXPLICIT: ${{ inputs.source_password != '' }}
       DEST_USER: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
       DEST_PASS: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
     steps:
@@ -177,11 +179,21 @@ jobs:
           printf '%s' "$DEST_PASS" | skopeo login docker.io --username "$DEST_USER" --password-stdin
           printf '%s' "$DEST_PASS" | docker login docker.io --username "$DEST_USER" --password-stdin
 
-          # 源私有仓库（用户名留空则视为公开库，匿名拉取）
-          if [ -n "${SRC_USER:-}" ]; then
-            printf '%s' "$SRC_PASS" | skopeo login "$SRC_REGISTRY" --username "$SRC_USER" --password-stdin
-            printf '%s' "$SRC_PASS" | docker login "$SRC_REGISTRY" --username "$SRC_USER" --password-stdin
-            echo "已登录源仓库 $SRC_REGISTRY"
+          # 源私有仓库：默认复用已有 DOCKER_USERNAME/DOCKER_PASSWORD
+          if [ "$SRC_REGISTRY" = "docker.io" ]; then
+            echo "源仓库为 Docker Hub，复用目标账号登录信息"
+          elif [ -n "${SRC_USER:-}" ]; then
+            # 显式填写了源凭据时必须成功；仅复用默认凭据时登录失败不终止，
+            # 公开库（如 ghcr.io / lscr.io 的公开镜像）仍可匿名拉取
+            if printf '%s' "$SRC_PASS" | skopeo login "$SRC_REGISTRY" --username "$SRC_USER" --password-stdin \
+               && printf '%s' "$SRC_PASS" | docker login "$SRC_REGISTRY" --username "$SRC_USER" --password-stdin; then
+              echo "已登录源仓库 $SRC_REGISTRY"
+            elif [ "${SRC_EXPLICIT:-false}" = "true" ]; then
+              echo "::error::源仓库 $SRC_REGISTRY 登录失败" >&2
+              exit 1
+            else
+              echo "::warning::用已有账号登录 $SRC_REGISTRY 失败，按公开库继续"
+            fi
           else
             echo "未提供源仓库凭据，按公开库拉取 $SRC_REGISTRY"
           fi
