@@ -79,13 +79,13 @@ jobs:
 
           # x86_64：与原有 run 一致，默认动态链接
           cd /tmp/build-x86
-          shc -f ainas.sh -o run
+          shc -r -f ainas.sh -o run
           mv run "$GITHUB_WORKSPACE/dist/run"
 
           # arm64：交叉编译并静态链接，避免目标设备 glibc 版本差异
           cd /tmp/build-arm64
           CC=aarch64-linux-gnu-gcc LDFLAGS="-static" STRIP=aarch64-linux-gnu-strip \
-            shc -f ainas.sh -o ainas-arm64
+            shc -r -f ainas.sh -o ainas-arm64
           mv ainas-arm64 "$GITHUB_WORKSPACE/dist/ainas-arm64"
 
           chmod +x "$GITHUB_WORKSPACE/dist/run" "$GITHUB_WORKSPACE/dist/ainas-arm64"
