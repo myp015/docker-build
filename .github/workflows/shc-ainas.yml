@@ -58,9 +58,8 @@ jobs:
           rm -rf /tmp/shc
           git clone --depth 1 --branch "$SHC_REF" https://github.com/neurobin/shc.git /tmp/shc
           cd /tmp/shc
-          ./configure
-          make -j"$(nproc)"
-          make install
+          # shc.c 无外部依赖，直接编译比走 autotools 更稳定（避免 aclocal/automake 版本问题）
+          gcc -O2 -Wall -o /usr/local/bin/shc src/shc.c
           echo "SHC_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "SRC_COMMIT=$(git -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)" >> "$GITHUB_ENV"
           command -v shc
