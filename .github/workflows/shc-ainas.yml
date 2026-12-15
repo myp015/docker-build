@@ -61,7 +61,7 @@ jobs:
           # shc.c 无外部依赖，直接编译比走 autotools 更稳定（避免 aclocal/automake 版本问题）
           gcc -O2 -Wall -o /usr/local/bin/shc src/shc.c
           echo "SHC_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "SRC_COMMIT=$(git -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "SRC_COMMIT=$(git -c safe.directory='*' -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)" >> "$GITHUB_ENV"
           command -v shc
 
       - name: Encrypt ainas.sh for x86_64 and arm64
@@ -108,9 +108,13 @@ jobs:
             exit 1
           fi
 
+          echo "=== FTP 根目录列表 ==="
+          curl -v --ftp-pasv --list-only -u "$FTP_USER:$FTP_PASS" "ftp://${FTP_HOST}:${FTP_PORT}/" 2>&1 || true
+          echo "=== 上传 ==="
+
           for f in run ainas-arm64; do
             echo "上传 $f -> ftp://${FTP_HOST}:${FTP_PORT}/$f"
-            curl --fail --silent --show-error --ftp-pasv --ftp-create-dirs \
+            curl --fail --show-error -v --ftp-pasv --ftp-create-dirs \
               --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 \
               -u "$FTP_USER:$FTP_PASS" \
               -T "dist/$f" "ftp://${FTP_HOST}:${FTP_PORT}/$f"
