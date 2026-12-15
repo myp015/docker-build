@@ -61,7 +61,11 @@ jobs:
           # shc.c 无外部依赖，直接编译比走 autotools 更稳定（避免 aclocal/automake 版本问题）
           gcc -O2 -Wall -o /usr/local/bin/shc src/shc.c
           echo "SHC_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "SRC_COMMIT=$(git -c safe.directory='*' -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)" >> "$GITHUB_ENV"
+          # 容器内未预装 git 时 checkout 走 REST 归档（无 .git），通过 API 获取源码提交号
+          SRC_COMMIT=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.SRC_TOKEN }}" \
+            "https://api.github.com/repos/myp015/docker-src/commits/${{ inputs.src_ref || 'main' }}" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          echo "SRC_COMMIT=$SRC_COMMIT" >> "$GITHUB_ENV"
           command -v shc
 
       - name: Encrypt ainas.sh for x86_64 and arm64
