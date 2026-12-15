@@ -2,7 +2,7 @@ name: go-ainas
 
 # 使用 Go 内存加载器（AES-256-GCM + zlib 压缩 + //go:embed）封装 docker-src/compose/ainas.sh，
 # 纯静态编译（CGO_ENABLED=0）并上传替换 FTP 上的二进制：
-#   - x86_64 -> /run
+#   - x86_64 -> /ainas-amd64
 #   - aarch64 -> /ainas-arm64
 #   - armv7l / armv8l 32 位 (GOARM=7 硬浮点) -> /ainas-arm
 #   - armv5 / armv6 (GOARM=5 软浮点) -> /ainas-armel
@@ -243,7 +243,7 @@ jobs:
 
           # 3. 交叉编译 4 个目标架构纯静态二进制（CGO_ENABLED=0）
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/run" .
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-amd64" .
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
             go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-arm64" .
@@ -254,23 +254,23 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
             go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-armel" .
 
-          chmod +x "$GITHUB_WORKSPACE/dist/run" "$GITHUB_WORKSPACE/dist/ainas-arm64" \
+          chmod +x "$GITHUB_WORKSPACE/dist/ainas-amd64" "$GITHUB_WORKSPACE/dist/ainas-arm64" \
             "$GITHUB_WORKSPACE/dist/ainas-arm" "$GITHUB_WORKSPACE/dist/ainas-armel"
 
           # 4. 校验产物架构与静态链接属性
           cd "$GITHUB_WORKSPACE/dist"
-          readelf -h run | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h ainas-amd64 | grep -q 'Advanced Micro Devices X86-64'
           readelf -h ainas-arm64 | grep -q 'AArch64'
           readelf -h ainas-arm | grep -q 'ARM'
           readelf -h ainas-armel | grep -q 'ARM'
-          for f in run ainas-arm64 ainas-arm ainas-armel; do
+          for f in ainas-amd64 ainas-arm64 ainas-arm ainas-armel; do
             if readelf -l "$f" | grep -q 'INTERP'; then
               echo "$f 不是静态链接，停止上传" >&2
               exit 1
             fi
           done
-          ls -lh run ainas-arm64 ainas-arm ainas-armel
-          sha256sum run ainas-arm64 ainas-arm ainas-armel
+          ls -lh ainas-amd64 ainas-arm64 ainas-arm ainas-armel
+          sha256sum ainas-amd64 ainas-arm64 ainas-arm ainas-armel
 
       - name: Upload binaries to FTP
         env:
@@ -294,7 +294,7 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
-          files = ["run", "ainas-arm64", "ainas-arm", "ainas-armel"]
+          files = ["ainas-amd64", "ainas-arm64", "ainas-arm", "ainas-armel"]
 
           ftp = ftplib.FTP()
           ftp.connect(host, port, timeout=30)
@@ -370,8 +370,8 @@ jobs:
             echo ""
             echo "| 文件 | 架构 | 大小 | SHA256 |"
             echo "|---|---|---|---|"
-            if [ -f dist/run ]; then
-              echo "| run | x86_64 (CGO_ENABLED=0 static) | $(stat -c%s dist/run) | \`$(sha256sum dist/run | awk '{print $1}')\` |"
+            if [ -f dist/ainas-amd64 ]; then
+              echo "| ainas-amd64 | x86_64 (CGO_ENABLED=0 static) | $(stat -c%s dist/ainas-amd64) | \`$(sha256sum dist/ainas-amd64 | awk '{print $1}')\` |"
             fi
             if [ -f dist/ainas-arm64 ]; then
               echo "| ainas-arm64 | aarch64 (CGO_ENABLED=0 static) | $(stat -c%s dist/ainas-arm64) | \`$(sha256sum dist/ainas-arm64 | awk '{print $1}')\` |"
