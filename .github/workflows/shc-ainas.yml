@@ -48,7 +48,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential binutils git curl ca-certificates \
+            build-essential binutils git curl ca-certificates python3 \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross
 
       - name: Checkout and build latest shc
@@ -108,29 +108,80 @@ jobs:
             exit 1
           fi
 
-          echo "=== FTP 根目录列表 ==="
-          curl -v --ftp-pasv --list-only -u "$FTP_USER:$FTP_PASS" "ftp://${FTP_HOST}:${FTP_PORT}/" 2>&1 || true
-          echo "=== 写入探测 ==="
-          echo "probe" > /tmp/probe.txt
-          curl -v --ftp-pasv -u "$FTP_USER:$FTP_PASS" -T /tmp/probe.txt "ftp://${FTP_HOST}:${FTP_PORT}/__shc_probe_delete_me.txt" 2>&1 || true
-          curl -v --ftp-pasv -u "$FTP_USER:$FTP_PASS" -Q "DELE __shc_probe_delete_me.txt" "ftp://${FTP_HOST}:${FTP_PORT}/" -o /dev/null 2>&1 || true
-          echo "=== 上传 ==="
+          python3 - <<'PY'
+          import ftplib
+          import hashlib
+          import io
+          import os
+          import sys
 
-          for f in run ainas-arm64; do
-            echo "上传 $f -> ftp://${FTP_HOST}:${FTP_PORT}/$f"
-            curl --fail --show-error -v --ftp-pasv --ftp-create-dirs \
-              --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 \
-              -u "$FTP_USER:$FTP_PASS" \
-              -T "dist/$f" "ftp://${FTP_HOST}:${FTP_PORT}/$f"
+          host = os.environ["FTP_HOST"]
+          port = int(os.environ["FTP_PORT"])
+          user = os.environ["FTP_USER"]
+          password = os.environ["FTP_PASS"]
+          files = ["run", "ainas-arm64"]
 
-            # 回读校验，确认远端文件已被替换
-            curl --fail --silent --show-error --ftp-pasv \
-              --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 \
-              -u "$FTP_USER:$FTP_PASS" \
-              -o "/tmp/verify-$f" "ftp://${FTP_HOST}:${FTP_PORT}/$f"
-            cmp "dist/$f" "/tmp/verify-$f"
-            echo "$f 上传并校验成功"
-          done
+          ftp = ftplib.FTP()
+          ftp.connect(host, port, timeout=30)
+          ftp.login(user, password)
+          ftp.set_pasv(True)
+          ftp.voidcmd("TYPE I")
+
+          def download(name: str) -> bytes:
+              buf = io.BytesIO()
+              ftp.retrbinary(f"RETR {name}", buf.write)
+              return buf.getvalue()
+
+          for name in files:
+              local_path = os.path.join("dist", name)
+              with open(local_path, "rb") as f:
+                  data = f.read()
+
+              # 先备份远端旧文件（存在才备份）
+              old_data = None
+              try:
+                  old_data = download(name)
+                  print(f"[{name}] 已备份远端旧文件 {len(old_data)} 字节")
+              except ftplib.error_perm as e:
+                  print(f"[{name}] 远端旧文件不存在或不可读: {e}")
+
+              tmp = f"{name}.shc-new"
+              # 先上传到临时名（原文件可能属于其他用户，直接覆盖会 553 Permission denied）
+              ftp.storbinary(f"STOR {tmp}", io.BytesIO(data))
+              if ftp.size(tmp) != len(data):
+                  raise RuntimeError(f"{name}: 临时文件大小不一致")
+              if download(tmp) != data:
+                  raise RuntimeError(f"{name}: 临时文件回读校验失败")
+
+              # 替换：删除旧文件后重命名临时文件；失败时尽量恢复旧文件
+              try:
+                  if old_data is not None:
+                      ftp.delete(name)
+                  ftp.rename(tmp, name)
+              except Exception:
+                  if old_data is not None:
+                      try:
+                          ftp.storbinary(f"STOR {name}", io.BytesIO(old_data))
+                      except Exception as restore_err:
+                          print(f"[{name}] 恢复旧文件失败: {restore_err}", file=sys.stderr)
+                  raise
+
+              # 最终回读校验
+              final_data = download(name)
+              if final_data != data:
+                  raise RuntimeError(f"{name}: 替换后回读校验失败")
+
+              try:
+                  ftp.sendcmd(f"SITE CHMOD 755 {name}")
+              except Exception as e:
+                  print(f"[{name}] 设置权限失败（不影响文件内容）: {e}")
+
+              size = len(final_data)
+              digest = hashlib.sha256(final_data).hexdigest()
+              print(f"[{name}] 上传并校验成功: {size} 字节 sha256={digest}")
+
+          ftp.quit()
+          PY
 
       - name: Write job summary
         if: always()
