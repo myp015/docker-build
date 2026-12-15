@@ -1,6 +1,6 @@
 name: shc-ainas
 
-# 使用最新 shc 加密 docker-src/compose/ainas.sh，并上传替换 FTP 上的二进制：
+# 使用最新 shc 加密 docker-src/script/ainas.sh，并上传替换 FTP 上的二进制：
 #   - x86_64 -> /run
 #   - aarch64 (静态链接) -> /ainas-arm64
 #   - armv7l / armv8l 32 位 (armhf 硬浮点，musl 静态链接) -> /ainas-arm
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       src_ref:
-        description: 'docker-src 分支/标签/提交（读取 compose/ainas.sh）'
+        description: 'docker-src 分支/标签/提交（读取 script/ainas.sh）'
         required: false
         default: 'main'
         type: string
@@ -86,7 +86,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/build-x86 /tmp/build-arm64 /tmp/build-arm /tmp/build-armel
 
           for d in x86 arm64 arm armel; do
-            cp "$GITHUB_WORKSPACE/src/compose/ainas.sh" "/tmp/build-$d/ainas.sh"
+            cp "$GITHUB_WORKSPACE/src/script/ainas.sh" "/tmp/build-$d/ainas.sh"
           done
           bash -n /tmp/build-x86/ainas.sh
 
