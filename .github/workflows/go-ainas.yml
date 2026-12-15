@@ -1,0 +1,385 @@
+name: go-ainas
+
+# 使用 Go 内存加载器（AES-256-GCM + zlib 压缩 + //go:embed）封装 docker-src/compose/ainas.sh，
+# 纯静态编译（CGO_ENABLED=0）并上传替换 FTP 上的二进制：
+#   - x86_64 -> /run
+#   - aarch64 -> /ainas-arm64
+#   - armv7l / armv8l 32 位 (GOARM=7 硬浮点) -> /ainas-arm
+#   - armv5 / armv6 (GOARM=5 软浮点) -> /ainas-armel
+# 触发：Actions 页面手动运行；可指定 docker-src 分支与 Go 版本
+
+on:
+  workflow_dispatch:
+    inputs:
+      src_ref:
+        description: 'docker-src 分支/标签/提交（读取 compose/ainas.sh）'
+        required: false
+        default: 'main'
+        type: string
+      go_version:
+        description: 'Go 编译器版本'
+        required: false
+        default: '1.23.4'
+        type: string
+
+env:
+  FTP_HOST: 47.103.159.168
+  FTP_PORT: 29620
+
+jobs:
+  build-and-upload:
+    name: Go embed encrypt and FTP upload
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout docker-src (ainas.sh)
+        uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          ref: ${{ inputs.src_ref || 'main' }}
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ inputs.go_version || '1.23.4' }}
+          cache: false
+
+      - name: Resolve source commit
+        run: |
+          set -euo pipefail
+          SRC_COMMIT=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.SRC_TOKEN }}" \
+            "https://api.github.com/repos/myp015/docker-src/commits/${{ inputs.src_ref || 'main' }}" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
+          echo "SRC_COMMIT=$SRC_COMMIT" >> "$GITHUB_ENV"
+
+      - name: Encrypt ainas.sh and build Go memory loaders
+        run: |
+          set -euo pipefail
+          bash -n "$GITHUB_WORKSPACE/src/compose/ainas.sh"
+
+          mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/go-loader
+          cd /tmp/go-loader
+
+          # 1. 生成随机 AES-256 密钥，对 ainas.sh 进行 zlib 压缩 + AES-256-GCM 加密（不落地明文）
+          python3 - "$GITHUB_WORKSPACE/src/compose/ainas.sh" <<'PY'
+          import os
+          import sys
+          import zlib
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+          src_path = sys.argv[1]
+          with open(src_path, "rb") as f:
+              raw = f.read()
+
+          compressed = zlib.compress(raw, level=9)
+          key = os.urandom(32)
+          nonce = os.urandom(12)
+          ciphertext = AESGCM(key).encrypt(nonce, compressed, None)
+
+          with open("payload.bin", "wb") as f:
+              f.write(nonce + ciphertext)
+
+          with open("key.go", "w", encoding="utf-8") as f:
+              f.write("package main\n\n")
+              f.write("var aesKey = []byte{" + ", ".join(f"0x{b:02x}" for b in key) + "}\n")
+          PY
+
+          # 2. 写入 Go 内存加载器源码（内存解密解压 -> 匿名管道/fd3 喂给 bash/sh，保留终端 stdin 交互与 $0/$@）
+          cat <<'EOF' > main.go
+          package main
+
+          import (
+          	"bytes"
+          	"compress/zlib"
+          	"crypto/aes"
+          	"crypto/cipher"
+          	_ "embed"
+          	"errors"
+          	"fmt"
+          	"io"
+          	"os"
+          	"os/exec"
+          	"path/filepath"
+          	"syscall"
+          )
+
+          //go:embed payload.bin
+          var encryptedPayload []byte
+
+          func decryptScript() ([]byte, error) {
+          	if len(encryptedPayload) < 12 {
+          		return nil, errors.New("invalid payload")
+          	}
+          	block, err := aes.NewCipher(aesKey)
+          	if err != nil {
+          		return nil, err
+          	}
+          	gcm, err := cipher.NewGCM(block)
+          	if err != nil {
+          		return nil, err
+          	}
+          	compressed, err := gcm.Open(nil, encryptedPayload[:12], encryptedPayload[12:], nil)
+          	if err != nil {
+          		return nil, err
+          	}
+          	zr, err := zlib.NewReader(bytes.NewReader(compressed))
+          	if err != nil {
+          		return nil, err
+          	}
+          	defer zr.Close()
+          	return io.ReadAll(zr)
+          }
+
+          func findShell() string {
+          	candidates := []string{
+          		"/bin/bash",
+          		"/usr/bin/bash",
+          		"/usr/local/bin/bash",
+          		"/opt/bin/bash",
+          	}
+          	for _, p := range candidates {
+          		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+          			return p
+          		}
+          	}
+          	if p, err := exec.LookPath("bash"); err == nil {
+          		return p
+          	}
+          	for _, p := range []string{"/bin/sh", "/usr/bin/sh"} {
+          		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+          			return p
+          		}
+          	}
+          	if p, err := exec.LookPath("sh"); err == nil {
+          		return p
+          	}
+          	return "/bin/sh"
+          }
+
+          func main() {
+          	script, err := decryptScript()
+          	if err != nil {
+          		fmt.Fprintf(os.Stderr, "loader decrypt error: %v\n", err)
+          		os.Exit(1)
+          	}
+
+          	pr, pw, err := os.Pipe()
+          	if err != nil {
+          		fmt.Fprintf(os.Stderr, "loader pipe error: %v\n", err)
+          		os.Exit(1)
+          	}
+
+          	shellPath := findShell()
+          	selfPath, err := os.Executable()
+          	if err != nil || selfPath == "" {
+          		selfPath = os.Args[0]
+          	}
+          	if abs, err := filepath.Abs(selfPath); err == nil {
+          		selfPath = abs
+          	}
+
+          	// 通过 /proc/self/fd/3（或 /dev/fd/3）匿名管道向 shell 传入解密后的脚本，
+          	// 既不受 ARG_MAX 长度限制、明文不落盘不进 ps 命令行，又保留 fd 0 (os.Stdin) 给终端交互式 read，同时保留 $0 与 $@
+          	fdPath := "/proc/self/fd/3"
+          	if _, statErr := os.Stat("/dev/fd/3"); statErr == nil {
+          		fdPath = "/dev/fd/3"
+          	}
+          	args := make([]string, 0, len(os.Args)+1)
+          	args = append(args, fdPath)
+          	if len(os.Args) > 1 {
+          		args = append(args, os.Args[1:]...)
+          	}
+
+          	cmd := exec.Command(shellPath, args...)
+          	cmd.Stdin = os.Stdin
+          	cmd.Stdout = os.Stdout
+          	cmd.Stderr = os.Stderr
+          	cmd.ExtraFiles = []*os.File{pr}
+          	cmd.Env = append(os.Environ(),
+          		"AINAS_LOADER_SELF="+selfPath,
+          	)
+
+          	if err := cmd.Start(); err != nil {
+          		_ = pr.Close()
+          		_ = pw.Close()
+          		fmt.Fprintf(os.Stderr, "loader exec error: %v\n", err)
+          		os.Exit(1)
+          	}
+          	_ = pr.Close()
+
+          	go func() {
+          		_, _ = pw.Write(script)
+          		_ = pw.Close()
+          		// 抹除内存中的明文副本
+          		for i := range script {
+          			script[i] = 0
+          		}
+          	}()
+
+          	if err := cmd.Wait(); err != nil {
+          		var exitErr *exec.ExitError
+          		if errors.As(err, &exitErr) {
+          			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
+          				os.Exit(status.ExitStatus())
+          			}
+          			os.Exit(1)
+          		}
+          		fmt.Fprintf(os.Stderr, "loader wait error: %v\n", err)
+          		os.Exit(1)
+          	}
+          }
+          EOF
+
+          cat <<'EOF' > go.mod
+          module ainas-loader
+
+          go 1.21
+          EOF
+
+          # 3. 交叉编译 4 个目标架构纯静态二进制（CGO_ENABLED=0）
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/run" .
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-arm64" .
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-arm" .
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-armel" .
+
+          chmod +x "$GITHUB_WORKSPACE/dist/run" "$GITHUB_WORKSPACE/dist/ainas-arm64" \
+            "$GITHUB_WORKSPACE/dist/ainas-arm" "$GITHUB_WORKSPACE/dist/ainas-armel"
+
+          # 4. 校验产物架构与静态链接属性
+          cd "$GITHUB_WORKSPACE/dist"
+          readelf -h run | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h ainas-arm64 | grep -q 'AArch64'
+          readelf -h ainas-arm | grep -q 'ARM'
+          readelf -h ainas-armel | grep -q 'ARM'
+          for f in run ainas-arm64 ainas-arm ainas-armel; do
+            if readelf -l "$f" | grep -q 'INTERP'; then
+              echo "$f 不是静态链接，停止上传" >&2
+              exit 1
+            fi
+          done
+          ls -lh run ainas-arm64 ainas-arm ainas-armel
+          sha256sum run ainas-arm64 ainas-arm ainas-armel
+
+      - name: Upload binaries to FTP
+        env:
+          FTP_USER: ${{ secrets.ALIYUN_FTP_USER }}
+          FTP_PASS: ${{ secrets.ALIYUN_FTP_PASS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FTP_USER" ] || [ -z "$FTP_PASS" ]; then
+            echo "缺少 FTP 凭据 secrets.ALIYUN_FTP_USER / secrets.ALIYUN_FTP_PASS" >&2
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import ftplib
+          import hashlib
+          import io
+          import os
+          import sys
+
+          host = os.environ["FTP_HOST"]
+          port = int(os.environ["FTP_PORT"])
+          user = os.environ["FTP_USER"]
+          password = os.environ["FTP_PASS"]
+          files = ["run", "ainas-arm64", "ainas-arm", "ainas-armel"]
+
+          ftp = ftplib.FTP()
+          ftp.connect(host, port, timeout=30)
+          ftp.login(user, password)
+          ftp.set_pasv(True)
+          ftp.voidcmd("TYPE I")
+
+          def download(name: str) -> bytes:
+              buf = io.BytesIO()
+              ftp.retrbinary(f"RETR {name}", buf.write)
+              return buf.getvalue()
+
+          for name in files:
+              local_path = os.path.join("dist", name)
+              with open(local_path, "rb") as f:
+                  data = f.read()
+
+              # 先备份远端旧文件（存在才备份）
+              old_data = None
+              try:
+                  old_data = download(name)
+                  print(f"[{name}] 已备份远端旧文件 {len(old_data)} 字节")
+              except ftplib.error_perm as e:
+                  print(f"[{name}] 远端旧文件不存在或不可读: {e}")
+
+              tmp = f"{name}.go-new"
+              # 先上传到临时名（原文件可能属于其他用户，直接覆盖会 553 Permission denied）
+              ftp.storbinary(f"STOR {tmp}", io.BytesIO(data))
+              if ftp.size(tmp) != len(data):
+                  raise RuntimeError(f"{name}: 临时文件大小不一致")
+              if download(tmp) != data:
+                  raise RuntimeError(f"{name}: 临时文件回读校验失败")
+
+              # 替换：删除旧文件后重命名临时文件；失败时尽量恢复旧文件
+              try:
+                  if old_data is not None:
+                      ftp.delete(name)
+                  ftp.rename(tmp, name)
+              except Exception:
+                  if old_data is not None:
+                      try:
+                          ftp.storbinary(f"STOR {name}", io.BytesIO(old_data))
+                      except Exception as restore_err:
+                          print(f"[{name}] 恢复旧文件失败: {restore_err}", file=sys.stderr)
+                  raise
+
+              # 最终回读校验
+              final_data = download(name)
+              if final_data != data:
+                  raise RuntimeError(f"{name}: 替换后回读校验失败")
+
+              try:
+                  ftp.sendcmd(f"SITE CHMOD 755 {name}")
+              except Exception as e:
+                  print(f"[{name}] 设置权限失败（不影响文件内容）: {e}")
+
+              size = len(final_data)
+              digest = hashlib.sha256(final_data).hexdigest()
+              print(f"[{name}] 上传并校验成功: {size} 字节 sha256={digest}")
+
+          ftp.quit()
+          PY
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## ainas.sh Go 内存加载器加密发布"
+            echo ""
+            echo "- docker-src 提交: \`${SRC_COMMIT:-未知}\`（ref: ${{ inputs.src_ref || 'main' }}）"
+            echo "- Go 版本: \`$(go version | awk '{print $3}')\`"
+            echo "- FTP: \`ftp://${FTP_HOST}:${FTP_PORT}\`"
+            echo ""
+            echo "| 文件 | 架构 | 大小 | SHA256 |"
+            echo "|---|---|---|---|"
+            if [ -f dist/run ]; then
+              echo "| run | x86_64 (CGO_ENABLED=0 static) | $(stat -c%s dist/run) | \`$(sha256sum dist/run | awk '{print $1}')\` |"
+            fi
+            if [ -f dist/ainas-arm64 ]; then
+              echo "| ainas-arm64 | aarch64 (CGO_ENABLED=0 static) | $(stat -c%s dist/ainas-arm64) | \`$(sha256sum dist/ainas-arm64 | awk '{print $1}')\` |"
+            fi
+            if [ -f dist/ainas-arm ]; then
+              echo "| ainas-arm | armv7l/armv8l armhf (GOARM=7 static) | $(stat -c%s dist/ainas-arm) | \`$(sha256sum dist/ainas-arm | awk '{print $1}')\` |"
+            fi
+            if [ -f dist/ainas-armel ]; then
+              echo "| ainas-armel | armv5/armv6 armel (GOARM=5 static) | $(stat -c%s dist/ainas-armel) | \`$(sha256sum dist/ainas-armel | awk '{print $1}')\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
