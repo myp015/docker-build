@@ -29,6 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     # 用较老的 glibc(2.31) 构建 x86 二进制，避免高版本 glibc 符号导致 NAS 上无法运行
     container: ubuntu:20.04
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout docker-src (ainas.sh)
