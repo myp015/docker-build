@@ -3,6 +3,8 @@ name: shc-ainas
 # 使用最新 shc 加密 docker-src/compose/ainas.sh，并上传替换 FTP 上的二进制：
 #   - x86_64 -> /run
 #   - aarch64 (静态链接) -> /ainas-arm64
+#   - armv7l / armv8l 32 位 (armhf 硬浮点静态链接) -> /ainas-arm
+#   - armv5 / armv6 (armel 软浮点静态链接) -> /ainas-armel
 # 触发：Actions 页面手动运行；可指定 docker-src 分支与 shc 分支/提交
 
 on:
@@ -49,7 +51,9 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential binutils git curl ca-certificates python3 \
-            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross \
+            gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross \
+            gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi libc6-dev-armel-cross
 
       - name: Checkout and build latest shc
         run: |
@@ -68,13 +72,14 @@ jobs:
           echo "SRC_COMMIT=$SRC_COMMIT" >> "$GITHUB_ENV"
           command -v shc
 
-      - name: Encrypt ainas.sh for x86_64 and arm64
+      - name: Encrypt ainas.sh for x86_64 and arm
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/build-x86 /tmp/build-arm64
+          mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/build-x86 /tmp/build-arm64 /tmp/build-arm /tmp/build-armel
 
-          cp "$GITHUB_WORKSPACE/src/compose/ainas.sh" /tmp/build-x86/ainas.sh
-          cp "$GITHUB_WORKSPACE/src/compose/ainas.sh" /tmp/build-arm64/ainas.sh
+          for d in x86 arm64 arm armel; do
+            cp "$GITHUB_WORKSPACE/src/compose/ainas.sh" "/tmp/build-$d/ainas.sh"
+          done
           bash -n /tmp/build-x86/ainas.sh
 
           # x86_64：与原有 run 一致，默认动态链接
@@ -88,18 +93,40 @@ jobs:
             shc -r -f ainas.sh -o ainas-arm64
           mv ainas-arm64 "$GITHUB_WORKSPACE/dist/ainas-arm64"
 
-          chmod +x "$GITHUB_WORKSPACE/dist/run" "$GITHUB_WORKSPACE/dist/ainas-arm64"
+          # armhf（armv7l / armv8l 32 位系统，如群晖 DS120j、威联通 ARM 机型）：硬浮点静态链接
+          cd /tmp/build-arm
+          CC=arm-linux-gnueabihf-gcc LDFLAGS="-static" STRIP=arm-linux-gnueabihf-strip \
+            shc -r -f ainas.sh -o ainas-arm
+          mv ainas-arm "$GITHUB_WORKSPACE/dist/ainas-arm"
+
+          # armel（armv5 / armv6 老 ARM 设备）：软浮点静态链接
+          cd /tmp/build-armel
+          CC=arm-linux-gnueabi-gcc LDFLAGS="-static" STRIP=arm-linux-gnueabi-strip \
+            shc -r -f ainas.sh -o ainas-armel
+          mv ainas-armel "$GITHUB_WORKSPACE/dist/ainas-armel"
+
+          chmod +x "$GITHUB_WORKSPACE/dist/run" "$GITHUB_WORKSPACE/dist/ainas-arm64" \
+            "$GITHUB_WORKSPACE/dist/ainas-arm" "$GITHUB_WORKSPACE/dist/ainas-armel"
 
           # 校验产物架构与链接方式
           cd "$GITHUB_WORKSPACE/dist"
           readelf -h run | grep -q 'Advanced Micro Devices X86-64'
           readelf -h ainas-arm64 | grep -q 'AArch64'
-          if readelf -l ainas-arm64 | grep -q 'INTERP'; then
-            echo "ainas-arm64 不是静态链接，停止上传" >&2
+          readelf -h ainas-arm | grep -q 'ARM'
+          readelf -A ainas-arm | grep -q 'Tag_ABI_VFP_args: VFP registers'
+          readelf -h ainas-armel | grep -q 'ARM'
+          if readelf -A ainas-armel | grep -q 'Tag_ABI_VFP_args: VFP registers'; then
+            echo "ainas-armel 不是软浮点，停止上传" >&2
             exit 1
           fi
-          ls -lh run ainas-arm64
-          sha256sum run ainas-arm64
+          for f in ainas-arm64 ainas-arm ainas-armel; do
+            if readelf -l "$f" | grep -q 'INTERP'; then
+              echo "$f 不是静态链接，停止上传" >&2
+              exit 1
+            fi
+          done
+          ls -lh run ainas-arm64 ainas-arm ainas-armel
+          sha256sum run ainas-arm64 ainas-arm ainas-armel
 
       - name: Upload binaries to FTP
         env:
@@ -123,7 +150,7 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
-          files = ["run", "ainas-arm64"]
+          files = ["run", "ainas-arm64", "ainas-arm", "ainas-armel"]
 
           ftp = ftplib.FTP()
           ftp.connect(host, port, timeout=30)
@@ -204,5 +231,11 @@ jobs:
             fi
             if [ -f dist/ainas-arm64 ]; then
               echo "| ainas-arm64 | aarch64 (static) | $(stat -c%s dist/ainas-arm64) | \`$(sha256sum dist/ainas-arm64 | awk '{print $1}')\` |"
+            fi
+            if [ -f dist/ainas-arm ]; then
+              echo "| ainas-arm | armv7l/armv8l armhf (static) | $(stat -c%s dist/ainas-arm) | \`$(sha256sum dist/ainas-arm | awk '{print $1}')\` |"
+            fi
+            if [ -f dist/ainas-armel ]; then
+              echo "| ainas-armel | armv5/armv6 armel (static) | $(stat -c%s dist/ainas-armel) | \`$(sha256sum dist/ainas-armel | awk '{print $1}')\` |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
