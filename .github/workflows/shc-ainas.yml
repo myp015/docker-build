@@ -110,6 +110,10 @@ jobs:
 
           echo "=== FTP 根目录列表 ==="
           curl -v --ftp-pasv --list-only -u "$FTP_USER:$FTP_PASS" "ftp://${FTP_HOST}:${FTP_PORT}/" 2>&1 || true
+          echo "=== 写入探测 ==="
+          echo "probe" > /tmp/probe.txt
+          curl -v --ftp-pasv -u "$FTP_USER:$FTP_PASS" -T /tmp/probe.txt "ftp://${FTP_HOST}:${FTP_PORT}/__shc_probe_delete_me.txt" 2>&1 || true
+          curl -v --ftp-pasv -u "$FTP_USER:$FTP_PASS" -Q "DELE __shc_probe_delete_me.txt" "ftp://${FTP_HOST}:${FTP_PORT}/" -o /dev/null 2>&1 || true
           echo "=== 上传 ==="
 
           for f in run ainas-arm64; do
