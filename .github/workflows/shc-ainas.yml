@@ -1,0 +1,143 @@
+name: shc-ainas
+
+# 使用最新 shc 加密 docker-src/compose/ainas.sh，并上传替换 FTP 上的二进制：
+#   - x86_64 -> /run
+#   - aarch64 (静态链接) -> /ainas-arm64
+# 触发：Actions 页面手动运行；可指定 docker-src 分支与 shc 分支/提交
+
+on:
+  workflow_dispatch:
+    inputs:
+      src_ref:
+        description: 'docker-src 分支/标签/提交（读取 compose/ainas.sh）'
+        required: false
+        default: 'main'
+        type: string
+      shc_ref:
+        description: 'shc 分支/标签/提交（默认 master 最新）'
+        required: false
+        default: 'master'
+        type: string
+
+env:
+  FTP_HOST: 47.103.159.168
+  FTP_PORT: 29620
+
+jobs:
+  encrypt-and-upload:
+    name: shc encrypt and FTP upload
+    runs-on: ubuntu-latest
+    # 用较老的 glibc(2.31) 构建 x86 二进制，避免高版本 glibc 符号导致 NAS 上无法运行
+    container: ubuntu:20.04
+
+    steps:
+      - name: Checkout docker-src (ainas.sh)
+        uses: actions/checkout@v4
+        with:
+          repository: myp015/docker-src
+          ref: ${{ inputs.src_ref || 'main' }}
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
+
+      - name: Install build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential binutils git curl ca-certificates \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Checkout and build latest shc
+        run: |
+          set -euo pipefail
+          SHC_REF="${{ inputs.shc_ref || 'master' }}"
+          rm -rf /tmp/shc
+          git clone --depth 1 --branch "$SHC_REF" https://github.com/neurobin/shc.git /tmp/shc
+          cd /tmp/shc
+          ./configure
+          make -j"$(nproc)"
+          make install
+          echo "SHC_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "SRC_COMMIT=$(git -C "$GITHUB_WORKSPACE/src" rev-parse HEAD)" >> "$GITHUB_ENV"
+          command -v shc
+
+      - name: Encrypt ainas.sh for x86_64 and arm64
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/build-x86 /tmp/build-arm64
+
+          cp "$GITHUB_WORKSPACE/src/compose/ainas.sh" /tmp/build-x86/ainas.sh
+          cp "$GITHUB_WORKSPACE/src/compose/ainas.sh" /tmp/build-arm64/ainas.sh
+          bash -n /tmp/build-x86/ainas.sh
+
+          # x86_64：与原有 run 一致，默认动态链接
+          cd /tmp/build-x86
+          shc -f ainas.sh -o run
+          mv run "$GITHUB_WORKSPACE/dist/run"
+
+          # arm64：交叉编译并静态链接，避免目标设备 glibc 版本差异
+          cd /tmp/build-arm64
+          CC=aarch64-linux-gnu-gcc LDFLAGS="-static" STRIP=aarch64-linux-gnu-strip \
+            shc -f ainas.sh -o ainas-arm64
+          mv ainas-arm64 "$GITHUB_WORKSPACE/dist/ainas-arm64"
+
+          chmod +x "$GITHUB_WORKSPACE/dist/run" "$GITHUB_WORKSPACE/dist/ainas-arm64"
+
+          # 校验产物架构与链接方式
+          cd "$GITHUB_WORKSPACE/dist"
+          readelf -h run | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h ainas-arm64 | grep -q 'AArch64'
+          if readelf -l ainas-arm64 | grep -q 'INTERP'; then
+            echo "ainas-arm64 不是静态链接，停止上传" >&2
+            exit 1
+          fi
+          ls -lh run ainas-arm64
+          sha256sum run ainas-arm64
+
+      - name: Upload binaries to FTP
+        env:
+          FTP_USER: ${{ secrets.ALIYUN_FTP_USER }}
+          FTP_PASS: ${{ secrets.ALIYUN_FTP_PASS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$FTP_USER" ] || [ -z "$FTP_PASS" ]; then
+            echo "缺少 FTP 凭据 secrets.ALIYUN_FTP_USER / secrets.ALIYUN_FTP_PASS" >&2
+            exit 1
+          fi
+
+          for f in run ainas-arm64; do
+            echo "上传 $f -> ftp://${FTP_HOST}:${FTP_PORT}/$f"
+            curl --fail --silent --show-error --ftp-pasv --ftp-create-dirs \
+              --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 \
+              -u "$FTP_USER:$FTP_PASS" \
+              -T "dist/$f" "ftp://${FTP_HOST}:${FTP_PORT}/$f"
+
+            # 回读校验，确认远端文件已被替换
+            curl --fail --silent --show-error --ftp-pasv \
+              --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 \
+              -u "$FTP_USER:$FTP_PASS" \
+              -o "/tmp/verify-$f" "ftp://${FTP_HOST}:${FTP_PORT}/$f"
+            cmp "dist/$f" "/tmp/verify-$f"
+            echo "$f 上传并校验成功"
+          done
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## ainas.sh shc 加密发布"
+            echo ""
+            echo "- docker-src 提交: \`${SRC_COMMIT:-未知}\`（ref: ${{ inputs.src_ref || 'main' }}）"
+            echo "- shc 提交: \`${SHC_COMMIT:-未知}\`（ref: ${{ inputs.shc_ref || 'master' }}）"
+            echo "- FTP: \`ftp://${FTP_HOST}:${FTP_PORT}\`"
+            echo ""
+            echo "| 文件 | 架构 | 大小 | SHA256 |"
+            echo "|---|---|---|---|"
+            if [ -f dist/run ]; then
+              echo "| run | x86_64 | $(stat -c%s dist/run) | \`$(sha256sum dist/run | awk '{print $1}')\` |"
+            fi
+            if [ -f dist/ainas-arm64 ]; then
+              echo "| ainas-arm64 | aarch64 (static) | $(stat -c%s dist/ainas-arm64) | \`$(sha256sum dist/ainas-arm64 | awk '{print $1}')\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
