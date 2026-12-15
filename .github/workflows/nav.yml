@@ -7,6 +7,15 @@ name: nav
 
 on:
   workflow_dispatch:
+    inputs:
+      src_ref:
+        description: 'docker-src 的分支或 tag（默认 main）'
+        required: false
+        default: 'main'
+      tag_suffix:
+        description: '镜像 tag 后缀，如 v2test（填了只打这一个 tag，不覆盖 latest/版本号）'
+        required: false
+        default: ''
 
 env:
   IMAGE_NAME: myp015/nav
@@ -20,6 +29,7 @@ jobs:
         with:
           repository: myp015/docker-src
           token: ${{ secrets.SRC_TOKEN }}
+          ref: ${{ inputs.src_ref || 'main' }}
           path: src
 
       # service/assets/version 内容形如 "10|1.3.0"
@@ -29,13 +39,19 @@ jobs:
           VERSION="$(awk -F'|' '{print $2}' src/app/nav/service/assets/version | tr -d '[:space:]')"
           [ -n "$VERSION" ] || VERSION="latest"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          SUFFIX="${{ inputs.tag_suffix }}"
           {
             echo "tags<<EOF"
-            echo "${IMAGE_NAME}:latest"
-            [ "$VERSION" != "latest" ] && echo "${IMAGE_NAME}:${VERSION}"
+            if [ -n "$SUFFIX" ]; then
+              # 验证构建：只打临时 tag，避免覆盖现网正在用的 latest / 版本号
+              echo "${IMAGE_NAME}:${SUFFIX}"
+            else
+              echo "${IMAGE_NAME}:latest"
+              if [ "$VERSION" != "latest" ]; then echo "${IMAGE_NAME}:${VERSION}"; fi
+            fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-          echo "前端版本: $VERSION"
+          echo "前端版本: $VERSION  源码 ref: ${{ inputs.src_ref || 'main' }}  后缀: ${SUFFIX:-无}"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
