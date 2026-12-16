@@ -5,22 +5,18 @@ name: mirror-image
 #   * 不重新构建：用 skopeo 原样复制（保留全部层与子 manifest digest），
 #     源镜像是什么架构就同步什么架构
 #   * 支持公有库和私有库：默认复用仓库已有的 secrets.DOCKER_USERNAME /
-#     secrets.DOCKER_PASSWORD（兼容 DOCKERHUB_*）登录源仓库与目标 Docker Hub；
-#     源仓库账号不同时可在触发时填 source_username / source_password 覆盖
+#     secrets.DOCKER_PASSWORD（兼容 DOCKERHUB_*）登录源仓库与目标 Docker Hub
 #   * 支持单架构与多架构：
 #       - 源是单架构镜像 → 直接复制单 manifest
-#       - 源是多架构 manifest list → platforms=all 时整份复制（digest 全部保留）；
-#         填 platforms 可只保留指定平台（如 amd64 或 linux/amd64,linux/arm64），
-#         用 docker buildx imagetools create 按子 manifest digest 重新组装
+#       - 源是多架构 manifest list → 默认整份复制（digest 全部保留）
 #   * 标签：
 #       - source_image 只写仓库地址（或写 :latest / :auto）时，自动拉取源仓库的
 #         latest 和最新版本号 tag（按数字版本比较，如 1.2.10 > 1.2.9），两个 tag 都同步
 #       - source_image 指定其他 tag（如 :1.2.3）时只同步该 tag
-#       - 源只写 @sha256:... digest 时按 digest 同步，dest_tag 留空默认落到 latest
-#       - dest_tag 留空 = 目标 tag 与源 tag 相同；多 tag 时只覆盖 latest，版本 tag 保持原名
+#       - 源只写 @sha256:... digest 时按 digest 同步，目标落到 latest
+#   * 目标仓库默认取源仓库最后一段（myp015/<源仓库名>），目标 tag 与源 tag 相同
 #   * 触发：Actions → mirror-image → Run workflow
 #     示例：source_image = lscr.io/linuxserver/transmission
-#           source_image = ghcr.io/owner/app:1.2.3  dest_name = app  dest_tag = latest
 
 on:
   workflow_dispatch:
@@ -28,31 +24,6 @@ on:
       source_image:
         description: '源镜像地址：只写仓库自动拉取 latest + 最新版本 tag，也可指定 tag 或 @sha256:...'
         required: true
-        type: string
-      dest_name:
-        description: '目标仓库名（推送到 myp015/<dest_name>，留空 = 取源仓库最后一段）'
-        required: false
-        default: ''
-        type: string
-      dest_tag:
-        description: '目标 tag（留空 = 与源 tag 相同；多 tag 时只覆盖 latest）'
-        required: false
-        default: ''
-        type: string
-      platforms:
-        description: '保留的平台：all/留空 = 全部；单个如 amd64、linux/arm64；多个用逗号分隔'
-        required: false
-        default: 'all'
-        type: string
-      source_username:
-        description: '源仓库用户名（留空 = 使用已有 secrets.DOCKER_USERNAME）'
-        required: false
-        default: ''
-        type: string
-      source_password:
-        description: '源仓库密码/Token（留空 = 使用已有 secrets.DOCKER_PASSWORD）'
-        required: false
-        default: ''
         type: string
 
 env:
@@ -63,9 +34,8 @@ jobs:
     name: mirror ${{ inputs.source_image }}
     runs-on: ubuntu-latest
     env:
-      SRC_USER: ${{ inputs.source_username || secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
-      SRC_PASS: ${{ inputs.source_password || secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
-      SRC_EXPLICIT: ${{ inputs.source_password != '' }}
+      SRC_USER: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+      SRC_PASS: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
       DEST_USER: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
       DEST_PASS: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
     steps:
@@ -73,9 +43,6 @@ jobs:
         id: ref
         env:
           IN_SOURCE: ${{ inputs.source_image }}
-          IN_DEST_NAME: ${{ inputs.dest_name }}
-          IN_DEST_TAG: ${{ inputs.dest_tag }}
-          IN_PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -126,12 +93,7 @@ jobs:
           auto_mode = (not digest) and (not tag or tag == "latest")
           explicit_tag = "" if (not tag or tag == "latest") else tag
 
-          dest_name = (os.environ.get("IN_DEST_NAME") or "").strip()
-          if dest_name.lower().startswith("myp015/"):
-              dest_name = dest_name[len("myp015/"):]
-          if not dest_name:
-              dest_name = repo.rsplit("/", 1)[-1]
-          dest_name = dest_name.lower()
+          dest_name = repo.rsplit("/", 1)[-1].lower()
           if not re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", dest_name):
               fail(f"目标仓库名不合法：{dest_name}（只允许小写字母、数字和 . _ -）")
 
@@ -143,8 +105,8 @@ jobs:
               "explicit_tag": explicit_tag,
               "dest_repo": f"{os.environ.get('DEST_NAMESPACE', 'myp015')}/{dest_name}",
               "dest_name": dest_name,
-              "dest_tag_input": (os.environ.get("IN_DEST_TAG") or "").strip(),
-              "platforms_input": (os.environ.get("IN_PLATFORMS") or "").strip(),
+              "dest_tag_input": "",
+              "platforms_input": "",
           }
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               for k, v in out.items():
@@ -181,14 +143,11 @@ jobs:
           if [ "$SRC_REGISTRY" = "docker.io" ]; then
             echo "源仓库为 Docker Hub，复用目标账号登录信息"
           elif [ -n "${SRC_USER:-}" ]; then
-            # 显式填写了源凭据时必须成功；仅复用默认凭据时登录失败不终止，
+            # 复用默认凭据登录源仓库；登录失败不终止，
             # 公开库（如 ghcr.io / lscr.io 的公开镜像）仍可匿名拉取
             if printf '%s' "$SRC_PASS" | skopeo login "$SRC_REGISTRY" --username "$SRC_USER" --password-stdin \
                && printf '%s' "$SRC_PASS" | docker login "$SRC_REGISTRY" --username "$SRC_USER" --password-stdin; then
               echo "已登录源仓库 $SRC_REGISTRY"
-            elif [ "${SRC_EXPLICIT:-false}" = "true" ]; then
-              echo "::error::源仓库 $SRC_REGISTRY 登录失败" >&2
-              exit 1
             else
               echo "::warning::用已有账号登录 $SRC_REGISTRY 失败，按公开库继续"
             fi
