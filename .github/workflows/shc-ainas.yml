@@ -1,10 +1,10 @@
 name: shc-ainas
 
 # 使用最新 shc 加密 docker-src/script/ainas.sh，并上传替换 FTP 上的二进制：
-#   - x86_64 -> /amd64-shc
-#   - aarch64 (静态链接) -> /arm64-shc
-#   - armv7l / armv8l 32 位 (armhf 硬浮点，musl 静态链接) -> /arm-shc
-#   - armv5 / armv6 (armel 软浮点，musl 静态链接) -> /armel-shc
+#   - x86_64 -> /ainas-amd64-shc
+#   - aarch64 (静态链接) -> /ainas-arm64-shc
+#   - armv7l / armv8l 32 位 (armhf 硬浮点，musl 静态链接) -> /ainas-arm-shc
+#   - armv5 / armv6 (armel 软浮点，musl 静态链接) -> /ainas-armel-shc
 # arm 32 位使用 zig 的 musl 目标编译，不依赖 glibc，也不做最低内核版本检查，兼容老内核 NAS
 # 触发：Actions 页面手动运行；可指定 docker-src 分支与 shc 分支/提交
 
@@ -92,49 +92,49 @@ jobs:
 
           # x86_64：与原有 run 一致，默认动态链接
           cd /tmp/build-x86
-          shc -r -f ainas.sh -o amd64-shc
-          mv amd64-shc "$GITHUB_WORKSPACE/dist/amd64-shc"
+          shc -r -f ainas.sh -o ainas-amd64-shc
+          mv ainas-amd64-shc "$GITHUB_WORKSPACE/dist/ainas-amd64-shc"
 
           # arm64：交叉编译并静态链接，避免目标设备 glibc 版本差异
           cd /tmp/build-arm64
           CC=aarch64-linux-gnu-gcc LDFLAGS="-static" STRIP=aarch64-linux-gnu-strip \
-            shc -r -f ainas.sh -o arm64-shc
-          mv arm64-shc "$GITHUB_WORKSPACE/dist/arm64-shc"
+            shc -r -f ainas.sh -o ainas-arm64-shc
+          mv ainas-arm64-shc "$GITHUB_WORKSPACE/dist/ainas-arm64-shc"
 
           # armhf（armv7l / armv8l 32 位系统，如群晖 DS120j、威联通 ARM 机型）：musl 硬浮点静态链接
           cd /tmp/build-arm
           CC="zig cc -target arm-linux-musleabihf" LDFLAGS="-static -no-pie" STRIP=true \
-            shc -r -f ainas.sh -o arm-shc
-          mv arm-shc "$GITHUB_WORKSPACE/dist/arm-shc"
+            shc -r -f ainas.sh -o ainas-arm-shc
+          mv ainas-arm-shc "$GITHUB_WORKSPACE/dist/ainas-arm-shc"
 
           # armel（armv5 / armv6 老 ARM 设备）：musl 软浮点静态链接
           cd /tmp/build-armel
           CC="zig cc -target arm-linux-musleabi" LDFLAGS="-static -no-pie" STRIP=true \
-            shc -r -f ainas.sh -o armel-shc
-          mv armel-shc "$GITHUB_WORKSPACE/dist/armel-shc"
+            shc -r -f ainas.sh -o ainas-armel-shc
+          mv ainas-armel-shc "$GITHUB_WORKSPACE/dist/ainas-armel-shc"
 
-          chmod +x "$GITHUB_WORKSPACE/dist/amd64-shc" "$GITHUB_WORKSPACE/dist/arm64-shc" \
-            "$GITHUB_WORKSPACE/dist/arm-shc" "$GITHUB_WORKSPACE/dist/armel-shc"
+          chmod +x "$GITHUB_WORKSPACE/dist/ainas-amd64-shc" "$GITHUB_WORKSPACE/dist/ainas-arm64-shc" \
+            "$GITHUB_WORKSPACE/dist/ainas-arm-shc" "$GITHUB_WORKSPACE/dist/ainas-armel-shc"
 
           # 校验产物架构与链接方式
           cd "$GITHUB_WORKSPACE/dist"
-          readelf -h amd64-shc | grep -q 'Advanced Micro Devices X86-64'
-          readelf -h arm64-shc | grep -q 'AArch64'
-          readelf -h arm-shc | grep -q 'ARM'
-          readelf -A arm-shc | grep -q 'Tag_ABI_VFP_args: VFP registers'
-          readelf -h armel-shc | grep -q 'ARM'
-          if readelf -A armel-shc | grep -q 'Tag_ABI_VFP_args: VFP registers'; then
-            echo "armel-shc 不是软浮点，停止上传" >&2
+          readelf -h ainas-amd64-shc | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h ainas-arm64-shc | grep -q 'AArch64'
+          readelf -h ainas-arm-shc | grep -q 'ARM'
+          readelf -A ainas-arm-shc | grep -q 'Tag_ABI_VFP_args: VFP registers'
+          readelf -h ainas-armel-shc | grep -q 'ARM'
+          if readelf -A ainas-armel-shc | grep -q 'Tag_ABI_VFP_args: VFP registers'; then
+            echo "ainas-armel-shc 不是软浮点，停止上传" >&2
             exit 1
           fi
-          for f in arm64-shc arm-shc armel-shc; do
+          for f in ainas-arm64-shc ainas-arm-shc ainas-armel-shc; do
             if readelf -l "$f" | grep -q 'INTERP'; then
               echo "$f 不是静态链接，停止上传" >&2
               exit 1
             fi
           done
-          ls -lh amd64-shc arm64-shc arm-shc armel-shc
-          sha256sum amd64-shc arm64-shc arm-shc armel-shc
+          ls -lh ainas-amd64-shc ainas-arm64-shc ainas-arm-shc ainas-armel-shc
+          sha256sum ainas-amd64-shc ainas-arm64-shc ainas-arm-shc ainas-armel-shc
 
       - name: Upload binaries to FTP
         env:
@@ -158,7 +158,7 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
-          files = ["amd64-shc", "arm64-shc", "arm-shc", "armel-shc"]
+          files = ["ainas-amd64-shc", "ainas-arm64-shc", "ainas-arm-shc", "ainas-armel-shc"]
 
           ftp = ftplib.FTP()
           ftp.connect(host, port, timeout=30)
@@ -234,16 +234,16 @@ jobs:
             echo ""
             echo "| 文件 | 架构 | 大小 | SHA256 |"
             echo "|---|---|---|---|"
-            if [ -f dist/amd64-shc ]; then
-              echo "| amd64-shc | x86_64 | $(stat -c%s dist/amd64-shc) | \`$(sha256sum dist/amd64-shc | awk '{print $1}')\` |"
+            if [ -f dist/ainas-amd64-shc ]; then
+              echo "| ainas-amd64-shc | x86_64 | $(stat -c%s dist/ainas-amd64-shc) | \`$(sha256sum dist/ainas-amd64-shc | awk '{print $1}')\` |"
             fi
-            if [ -f dist/arm64-shc ]; then
-              echo "| arm64-shc | aarch64 (static) | $(stat -c%s dist/arm64-shc) | \`$(sha256sum dist/arm64-shc | awk '{print $1}')\` |"
+            if [ -f dist/ainas-arm64-shc ]; then
+              echo "| ainas-arm64-shc | aarch64 (static) | $(stat -c%s dist/ainas-arm64-shc) | \`$(sha256sum dist/ainas-arm64-shc | awk '{print $1}')\` |"
             fi
-            if [ -f dist/arm-shc ]; then
-              echo "| arm-shc | armv7l/armv8l armhf (musl static) | $(stat -c%s dist/arm-shc) | \`$(sha256sum dist/arm-shc | awk '{print $1}')\` |"
+            if [ -f dist/ainas-arm-shc ]; then
+              echo "| ainas-arm-shc | armv7l/armv8l armhf (musl static) | $(stat -c%s dist/ainas-arm-shc) | \`$(sha256sum dist/ainas-arm-shc | awk '{print $1}')\` |"
             fi
-            if [ -f dist/armel-shc ]; then
-              echo "| armel-shc | armv5/armv6 armel (musl static) | $(stat -c%s dist/armel-shc) | \`$(sha256sum dist/armel-shc | awk '{print $1}')\` |"
+            if [ -f dist/ainas-armel-shc ]; then
+              echo "| ainas-armel-shc | armv5/armv6 armel (musl static) | $(stat -c%s dist/ainas-armel-shc) | \`$(sha256sum dist/ainas-armel-shc | awk '{print $1}')\` |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
