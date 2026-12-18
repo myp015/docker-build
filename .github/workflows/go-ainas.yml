@@ -1,18 +1,28 @@
 name: go-ainas
 
-# 使用 Go 内存加载器（AES-256-GCM + zlib 压缩 + //go:embed）封装 docker-src/script/ainas.sh，
+# 使用 Go 内存加载器（AES-256-GCM + zlib 压缩 + //go:embed）封装 docker-src/script/<script>.sh，
 # 纯静态编译（CGO_ENABLED=0）并上传替换 FTP 上的二进制：
-#   - x86_64 -> /ainas-amd64
-#   - aarch64 -> /ainas-arm64
-#   - armv7l / armv8l 32 位 (GOARM=7 硬浮点) -> /ainas-arm
-#   - armv5 / armv6 (GOARM=5 软浮点) -> /ainas-armel
-# 触发：Actions 页面手动运行；可指定 docker-src 分支与 Go 版本
+#   - script 默认 ainas，可选 nt / mp
+#   - x86_64 -> /<script>-amd64
+#   - aarch64 -> /<script>-arm64
+#   - armv7l / armv8l 32 位 (GOARM=7 硬浮点) -> /<script>-arm
+#   - armv5 / armv6 (GOARM=5 软浮点) -> /<script>-armel
+# 触发：Actions 页面手动运行；可指定脚本名、docker-src 分支与 Go 版本
 
 on:
   workflow_dispatch:
     inputs:
+      script:
+        description: '要封装的脚本（读取 docker-src/script/<script>.sh）'
+        required: false
+        default: 'ainas'
+        type: choice
+        options:
+          - ainas
+          - nt
+          - mp
       src_ref:
-        description: 'docker-src 分支/标签/提交（读取 script/ainas.sh）'
+        description: 'docker-src 分支/标签/提交（读取 script/<script>.sh）'
         required: false
         default: 'main'
         type: string
@@ -35,7 +45,7 @@ jobs:
         shell: bash
 
     steps:
-      - name: Checkout docker-src (ainas.sh)
+      - name: Checkout docker-src (script)
         uses: actions/checkout@v4
         with:
           repository: myp015/docker-src
@@ -49,24 +59,38 @@ jobs:
           go-version: ${{ inputs.go_version || '1.23.4' }}
           cache: false
 
-      - name: Resolve source commit
+      - name: Resolve source commit and script name
         run: |
           set -euo pipefail
+          SCRIPT_NAME="${{ inputs.script || 'ainas' }}"
+          case "$SCRIPT_NAME" in
+            ainas|nt|mp) ;;
+            *) echo "不支持的脚本: $SCRIPT_NAME" >&2; exit 1 ;;
+          esac
+          SCRIPT_FILE="$GITHUB_WORKSPACE/src/script/${SCRIPT_NAME}.sh"
+          if [ ! -f "$SCRIPT_FILE" ]; then
+            echo "缺少脚本文件: script/${SCRIPT_NAME}.sh" >&2
+            exit 1
+          fi
+          echo "SCRIPT_NAME=$SCRIPT_NAME" >> "$GITHUB_ENV"
+          echo "SCRIPT_FILE=$SCRIPT_FILE" >> "$GITHUB_ENV"
+
           SRC_COMMIT=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.SRC_TOKEN }}" \
             "https://api.github.com/repos/myp015/docker-src/commits/${{ inputs.src_ref || 'main' }}" \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
           echo "SRC_COMMIT=$SRC_COMMIT" >> "$GITHUB_ENV"
+          echo "使用脚本: script/${SCRIPT_NAME}.sh"
 
-      - name: Encrypt ainas.sh and build Go memory loaders
+      - name: Encrypt script and build Go memory loaders
         run: |
           set -euo pipefail
-          bash -n "$GITHUB_WORKSPACE/src/script/ainas.sh"
+          bash -n "$SCRIPT_FILE"
 
           mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/go-loader
           cd /tmp/go-loader
 
-          # 1. 生成随机 AES-256 密钥，对 ainas.sh 进行 zlib 压缩 + AES-256-GCM 加密（不落地明文）
-          python3 - "$GITHUB_WORKSPACE/src/script/ainas.sh" <<'PY'
+          # 1. 生成随机 AES-256 密钥，对脚本进行 zlib 压缩 + AES-256-GCM 加密（不落地明文）
+          python3 - "$SCRIPT_FILE" <<'PY'
           import os
           import sys
           import zlib
@@ -243,34 +267,38 @@ jobs:
 
           # 3. 交叉编译 4 个目标架构纯静态二进制（CGO_ENABLED=0）
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-amd64" .
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-amd64" .
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-arm64" .
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm64" .
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-arm" .
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm" .
 
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/ainas-armel" .
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-armel" .
 
-          chmod +x "$GITHUB_WORKSPACE/dist/ainas-amd64" "$GITHUB_WORKSPACE/dist/ainas-arm64" \
-            "$GITHUB_WORKSPACE/dist/ainas-arm" "$GITHUB_WORKSPACE/dist/ainas-armel"
+          AMD64_BIN="${SCRIPT_NAME}-amd64"
+          ARM64_BIN="${SCRIPT_NAME}-arm64"
+          ARM_BIN="${SCRIPT_NAME}-arm"
+          ARMEL_BIN="${SCRIPT_NAME}-armel"
+          chmod +x "$GITHUB_WORKSPACE/dist/$AMD64_BIN" "$GITHUB_WORKSPACE/dist/$ARM64_BIN" \
+            "$GITHUB_WORKSPACE/dist/$ARM_BIN" "$GITHUB_WORKSPACE/dist/$ARMEL_BIN"
 
           # 4. 校验产物架构与静态链接属性
           cd "$GITHUB_WORKSPACE/dist"
-          readelf -h ainas-amd64 | grep -q 'Advanced Micro Devices X86-64'
-          readelf -h ainas-arm64 | grep -q 'AArch64'
-          readelf -h ainas-arm | grep -q 'ARM'
-          readelf -h ainas-armel | grep -q 'ARM'
-          for f in ainas-amd64 ainas-arm64 ainas-arm ainas-armel; do
+          readelf -h "$AMD64_BIN" | grep -q 'Advanced Micro Devices X86-64'
+          readelf -h "$ARM64_BIN" | grep -q 'AArch64'
+          readelf -h "$ARM_BIN" | grep -q 'ARM'
+          readelf -h "$ARMEL_BIN" | grep -q 'ARM'
+          for f in "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"; do
             if readelf -l "$f" | grep -q 'INTERP'; then
               echo "$f 不是静态链接，停止上传" >&2
               exit 1
             fi
           done
-          ls -lh ainas-amd64 ainas-arm64 ainas-arm ainas-armel
-          sha256sum ainas-amd64 ainas-arm64 ainas-arm ainas-armel
+          ls -lh "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
+          sha256sum "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
 
       - name: Upload binaries to FTP
         env:
@@ -294,7 +322,8 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
-          files = ["ainas-amd64", "ainas-arm64", "ainas-arm", "ainas-armel"]
+          script = os.environ["SCRIPT_NAME"]
+          files = [f"{script}-{arch}" for arch in ("amd64", "arm64", "arm", "armel")]
 
           ftp = ftplib.FTP()
           ftp.connect(host, port, timeout=30)
@@ -362,7 +391,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## ainas.sh Go 内存加载器加密发布"
+            echo "## ${SCRIPT_NAME:-ainas}.sh Go 内存加载器加密发布"
             echo ""
             echo "- docker-src 提交: \`${SRC_COMMIT:-未知}\`（ref: ${{ inputs.src_ref || 'main' }}）"
             echo "- Go 版本: \`$(go version | awk '{print $3}')\`"
@@ -370,16 +399,15 @@ jobs:
             echo ""
             echo "| 文件 | 架构 | 大小 | SHA256 |"
             echo "|---|---|---|---|"
-            if [ -f dist/ainas-amd64 ]; then
-              echo "| ainas-amd64 | x86_64 (CGO_ENABLED=0 static) | $(stat -c%s dist/ainas-amd64) | \`$(sha256sum dist/ainas-amd64 | awk '{print $1}')\` |"
-            fi
-            if [ -f dist/ainas-arm64 ]; then
-              echo "| ainas-arm64 | aarch64 (CGO_ENABLED=0 static) | $(stat -c%s dist/ainas-arm64) | \`$(sha256sum dist/ainas-arm64 | awk '{print $1}')\` |"
-            fi
-            if [ -f dist/ainas-arm ]; then
-              echo "| ainas-arm | armv7l/armv8l armhf (GOARM=7 static) | $(stat -c%s dist/ainas-arm) | \`$(sha256sum dist/ainas-arm | awk '{print $1}')\` |"
-            fi
-            if [ -f dist/ainas-armel ]; then
-              echo "| ainas-armel | armv5/armv6 armel (GOARM=5 static) | $(stat -c%s dist/ainas-armel) | \`$(sha256sum dist/ainas-armel | awk '{print $1}')\` |"
-            fi
+            for arch in amd64 arm64 arm armel; do
+              f="dist/${SCRIPT_NAME:-ainas}-${arch}"
+              [ -f "$f" ] || continue
+              case "$arch" in
+                amd64) label="x86_64 (CGO_ENABLED=0 static)" ;;
+                arm64) label="aarch64 (CGO_ENABLED=0 static)" ;;
+                arm) label="armv7l/armv8l armhf (GOARM=7 static)" ;;
+                armel) label="armv5/armv6 armel (GOARM=5 static)" ;;
+              esac
+              echo "| ${SCRIPT_NAME:-ainas}-${arch} | $label | $(stat -c%s "$f") | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
