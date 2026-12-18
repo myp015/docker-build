@@ -2,25 +2,31 @@ name: go-ainas
 
 # 使用 Go 内存加载器（AES-256-GCM + zlib 压缩 + //go:embed）封装 docker-src/script/<script>.sh，
 # 纯静态编译（CGO_ENABLED=0）并上传替换 FTP 上的二进制：
-#   - script 默认 ainas，可选 nt / mp
+#   - 勾选脚本：ainas（默认）、nt、mp，可多选，依次处理
 #   - x86_64 -> /<script>-amd64
 #   - aarch64 -> /<script>-arm64
 #   - armv7l / armv8l 32 位 (GOARM=7 硬浮点) -> /<script>-arm
 #   - armv5 / armv6 (GOARM=5 软浮点) -> /<script>-armel
-# 触发：Actions 页面手动运行；可指定脚本名、docker-src 分支与 Go 版本
+# 触发：Actions 页面手动运行；可勾选脚本、指定 docker-src 分支与 Go 版本
 
 on:
   workflow_dispatch:
     inputs:
-      script:
-        description: '要封装的脚本（读取 docker-src/script/<script>.sh）'
+      ainas:
+        description: '处理 ainas.sh（默认勾选）'
         required: false
-        default: 'ainas'
-        type: choice
-        options:
-          - ainas
-          - nt
-          - mp
+        default: true
+        type: boolean
+      nt:
+        description: '处理 nt.sh'
+        required: false
+        default: false
+        type: boolean
+      mp:
+        description: '处理 mp.sh'
+        required: false
+        default: false
+        type: boolean
       src_ref:
         description: 'docker-src 分支/标签/提交（读取 script/<script>.sh）'
         required: false
@@ -45,7 +51,7 @@ jobs:
         shell: bash
 
     steps:
-      - name: Checkout docker-src (script)
+      - name: Checkout docker-src (scripts)
         uses: actions/checkout@v4
         with:
           repository: myp015/docker-src
@@ -59,59 +65,42 @@ jobs:
           go-version: ${{ inputs.go_version || '1.23.4' }}
           cache: false
 
-      - name: Resolve source commit and script name
+      - name: Resolve source commit and script names
+        env:
+          IN_AINAS: ${{ inputs.ainas }}
+          IN_NT: ${{ inputs.nt }}
+          IN_MP: ${{ inputs.mp }}
         run: |
           set -euo pipefail
-          SCRIPT_NAME="${{ inputs.script || 'ainas' }}"
-          case "$SCRIPT_NAME" in
-            ainas|nt|mp) ;;
-            *) echo "不支持的脚本: $SCRIPT_NAME" >&2; exit 1 ;;
-          esac
-          SCRIPT_FILE="$GITHUB_WORKSPACE/src/script/${SCRIPT_NAME}.sh"
-          if [ ! -f "$SCRIPT_FILE" ]; then
-            echo "缺少脚本文件: script/${SCRIPT_NAME}.sh" >&2
+          is_on() { case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in true|1|yes|on) return 0 ;; *) return 1 ;; esac; }
+          [ -n "${IN_AINAS:-}" ] || IN_AINAS=true
+          names=()
+          is_on "$IN_AINAS" && names+=(ainas)
+          is_on "${IN_NT:-false}" && names+=(nt)
+          is_on "${IN_MP:-false}" && names+=(mp)
+          if [ ${#names[@]} -eq 0 ]; then
+            echo "至少需要勾选一个脚本（ainas / nt / mp）" >&2
             exit 1
           fi
-          echo "SCRIPT_NAME=$SCRIPT_NAME" >> "$GITHUB_ENV"
-          echo "SCRIPT_FILE=$SCRIPT_FILE" >> "$GITHUB_ENV"
+          for n in "${names[@]}"; do
+            if [ ! -f "$GITHUB_WORKSPACE/src/script/${n}.sh" ]; then
+              echo "缺少脚本文件: script/${n}.sh" >&2
+              exit 1
+            fi
+          done
+          echo "SCRIPT_NAMES=${names[*]}" >> "$GITHUB_ENV"
+          echo "本次处理的脚本: ${names[*]}"
 
           SRC_COMMIT=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.SRC_TOKEN }}" \
             "https://api.github.com/repos/myp015/docker-src/commits/${{ inputs.src_ref || 'main' }}" \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')
           echo "SRC_COMMIT=$SRC_COMMIT" >> "$GITHUB_ENV"
-          echo "使用脚本: script/${SCRIPT_NAME}.sh"
 
-      - name: Encrypt script and build Go memory loaders
+      - name: Encrypt scripts and build Go memory loaders
         run: |
           set -euo pipefail
-          bash -n "$SCRIPT_FILE"
-
           mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/go-loader
           cd /tmp/go-loader
-
-          # 1. 生成随机 AES-256 密钥，对脚本进行 zlib 压缩 + AES-256-GCM 加密（不落地明文）
-          python3 - "$SCRIPT_FILE" <<'PY'
-          import os
-          import sys
-          import zlib
-          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-          src_path = sys.argv[1]
-          with open(src_path, "rb") as f:
-              raw = f.read()
-
-          compressed = zlib.compress(raw, level=9)
-          key = os.urandom(32)
-          nonce = os.urandom(12)
-          ciphertext = AESGCM(key).encrypt(nonce, compressed, None)
-
-          with open("payload.bin", "wb") as f:
-              f.write(nonce + ciphertext)
-
-          with open("key.go", "w", encoding="utf-8") as f:
-              f.write("package main\n\n")
-              f.write("var aesKey = []byte{" + ", ".join(f"0x{b:02x}" for b in key) + "}\n")
-          PY
 
           # 2. 写入 Go 内存加载器源码（内存解密解压 -> 匿名管道/fd3 喂给 bash/sh，保留终端 stdin 交互与 $0/$@）
           cat <<'EOF' > main.go
@@ -265,40 +254,70 @@ jobs:
           go 1.21
           EOF
 
-          # 3. 交叉编译 4 个目标架构纯静态二进制（CGO_ENABLED=0）
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-amd64" .
+          for SCRIPT_NAME in $SCRIPT_NAMES; do
+            echo "===== 封装 ${SCRIPT_NAME}.sh ====="
+            SCRIPT_FILE="$GITHUB_WORKSPACE/src/script/${SCRIPT_NAME}.sh"
+            bash -n "$SCRIPT_FILE"
 
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm64" .
+            # 1. 生成随机 AES-256 密钥，对脚本进行 zlib 压缩 + AES-256-GCM 加密（不落地明文）
+            python3 - "$SCRIPT_FILE" <<'PY'
+          import os
+          import sys
+          import zlib
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm" .
+          src_path = sys.argv[1]
+          with open(src_path, "rb") as f:
+              raw = f.read()
 
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
-            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-armel" .
+          compressed = zlib.compress(raw, level=9)
+          key = os.urandom(32)
+          nonce = os.urandom(12)
+          ciphertext = AESGCM(key).encrypt(nonce, compressed, None)
 
-          AMD64_BIN="${SCRIPT_NAME}-amd64"
-          ARM64_BIN="${SCRIPT_NAME}-arm64"
-          ARM_BIN="${SCRIPT_NAME}-arm"
-          ARMEL_BIN="${SCRIPT_NAME}-armel"
-          chmod +x "$GITHUB_WORKSPACE/dist/$AMD64_BIN" "$GITHUB_WORKSPACE/dist/$ARM64_BIN" \
-            "$GITHUB_WORKSPACE/dist/$ARM_BIN" "$GITHUB_WORKSPACE/dist/$ARMEL_BIN"
+          with open("payload.bin", "wb") as f:
+              f.write(nonce + ciphertext)
 
-          # 4. 校验产物架构与静态链接属性
-          cd "$GITHUB_WORKSPACE/dist"
-          readelf -h "$AMD64_BIN" | grep -q 'Advanced Micro Devices X86-64'
-          readelf -h "$ARM64_BIN" | grep -q 'AArch64'
-          readelf -h "$ARM_BIN" | grep -q 'ARM'
-          readelf -h "$ARMEL_BIN" | grep -q 'ARM'
-          for f in "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"; do
-            if readelf -l "$f" | grep -q 'INTERP'; then
-              echo "$f 不是静态链接，停止上传" >&2
-              exit 1
-            fi
+          with open("key.go", "w", encoding="utf-8") as f:
+              f.write("package main\n\n")
+              f.write("var aesKey = []byte{" + ", ".join(f"0x{b:02x}" for b in key) + "}\n")
+          PY
+
+            # 3. 交叉编译 4 个目标架构纯静态二进制（CGO_ENABLED=0）
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+              go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-amd64" .
+
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+              go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm64" .
+
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+              go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm" .
+
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
+              go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-armel" .
+
+            AMD64_BIN="${SCRIPT_NAME}-amd64"
+            ARM64_BIN="${SCRIPT_NAME}-arm64"
+            ARM_BIN="${SCRIPT_NAME}-arm"
+            ARMEL_BIN="${SCRIPT_NAME}-armel"
+            chmod +x "$GITHUB_WORKSPACE/dist/$AMD64_BIN" "$GITHUB_WORKSPACE/dist/$ARM64_BIN" \
+              "$GITHUB_WORKSPACE/dist/$ARM_BIN" "$GITHUB_WORKSPACE/dist/$ARMEL_BIN"
+
+            # 4. 校验产物架构与静态链接属性
+            cd "$GITHUB_WORKSPACE/dist"
+            readelf -h "$AMD64_BIN" | grep -q 'Advanced Micro Devices X86-64'
+            readelf -h "$ARM64_BIN" | grep -q 'AArch64'
+            readelf -h "$ARM_BIN" | grep -q 'ARM'
+            readelf -h "$ARMEL_BIN" | grep -q 'ARM'
+            for f in "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"; do
+              if readelf -l "$f" | grep -q 'INTERP'; then
+                echo "$f 不是静态链接，停止上传" >&2
+                exit 1
+              fi
+            done
+            ls -lh "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
+            sha256sum "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
           done
-          ls -lh "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
-          sha256sum "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
 
       - name: Upload binaries to FTP
         env:
@@ -322,8 +341,9 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
-          script = os.environ["SCRIPT_NAME"]
-          files = [f"{script}-{arch}" for arch in ("amd64", "arm64", "arm", "armel")]
+          scripts = os.environ["SCRIPT_NAMES"].split()
+          archs = ("amd64", "arm64", "arm", "armel")
+          files = [f"{s}-{a}" for s in scripts for a in archs]
 
           ftp = ftplib.FTP()
           ftp.connect(host, port, timeout=30)
@@ -391,23 +411,26 @@ jobs:
         if: always()
         run: |
           {
-            echo "## ${SCRIPT_NAME:-ainas}.sh Go 内存加载器加密发布"
+            echo "## Go 内存加载器加密发布"
             echo ""
+            echo "- 脚本: \`${SCRIPT_NAMES:-ainas}\`"
             echo "- docker-src 提交: \`${SRC_COMMIT:-未知}\`（ref: ${{ inputs.src_ref || 'main' }}）"
             echo "- Go 版本: \`$(go version | awk '{print $3}')\`"
             echo "- FTP: \`ftp://${FTP_HOST}:${FTP_PORT}\`"
             echo ""
             echo "| 文件 | 架构 | 大小 | SHA256 |"
             echo "|---|---|---|---|"
-            for arch in amd64 arm64 arm armel; do
-              f="dist/${SCRIPT_NAME:-ainas}-${arch}"
-              [ -f "$f" ] || continue
-              case "$arch" in
-                amd64) label="x86_64 (CGO_ENABLED=0 static)" ;;
-                arm64) label="aarch64 (CGO_ENABLED=0 static)" ;;
-                arm) label="armv7l/armv8l armhf (GOARM=7 static)" ;;
-                armel) label="armv5/armv6 armel (GOARM=5 static)" ;;
-              esac
-              echo "| ${SCRIPT_NAME:-ainas}-${arch} | $label | $(stat -c%s "$f") | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+            for script in ${SCRIPT_NAMES:-ainas}; do
+              for arch in amd64 arm64 arm armel; do
+                f="dist/${script}-${arch}"
+                [ -f "$f" ] || continue
+                case "$arch" in
+                  amd64) label="x86_64 (CGO_ENABLED=0 static)" ;;
+                  arm64) label="aarch64 (CGO_ENABLED=0 static)" ;;
+                  arm) label="armv7l/armv8l armhf (GOARM=7 static)" ;;
+                  armel) label="armv5/armv6 armel (GOARM=5 static)" ;;
+                esac
+                echo "| ${script}-${arch} | $label | $(stat -c%s "$f") | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+              done
             done
           } >> "$GITHUB_STEP_SUMMARY"

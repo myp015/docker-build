@@ -1,26 +1,32 @@
 name: shc-ainas
 
 # 使用最新 shc 加密 docker-src/script/<script>.sh，并上传替换 FTP 上的二进制：
-#   - script 默认 ainas，可选 nt / mp
+#   - 勾选脚本：ainas（默认）、nt、mp，可多选，依次处理
 #   - x86_64 -> /<script>-amd64-shc
 #   - aarch64 (静态链接) -> /<script>-arm64-shc
 #   - armv7l / armv8l 32 位 (armhf 硬浮点，musl 静态链接) -> /<script>-arm-shc
 #   - armv5 / armv6 (armel 软浮点，musl 静态链接) -> /<script>-armel-shc
 # arm 32 位使用 zig 的 musl 目标编译，不依赖 glibc，也不做最低内核版本检查，兼容老内核 NAS
-# 触发：Actions 页面手动运行；可指定脚本名、docker-src 分支与 shc 分支/提交
+# 触发：Actions 页面手动运行；可勾选脚本、指定 docker-src 分支与 shc 分支/提交
 
 on:
   workflow_dispatch:
     inputs:
-      script:
-        description: '要加密的脚本（读取 docker-src/script/<script>.sh）'
+      ainas:
+        description: '处理 ainas.sh（默认勾选）'
         required: false
-        default: 'ainas'
-        type: choice
-        options:
-          - ainas
-          - nt
-          - mp
+        default: true
+        type: boolean
+      nt:
+        description: '处理 nt.sh'
+        required: false
+        default: false
+        type: boolean
+      mp:
+        description: '处理 mp.sh'
+        required: false
+        default: false
+        type: boolean
       src_ref:
         description: 'docker-src 分支/标签/提交（读取 script/<script>.sh）'
         required: false
@@ -47,7 +53,7 @@ jobs:
         shell: bash
 
     steps:
-      - name: Checkout docker-src (script)
+      - name: Checkout docker-src (scripts)
         uses: actions/checkout@v4
         with:
           repository: myp015/docker-src
@@ -73,22 +79,31 @@ jobs:
           ln -sf /opt/zig-linux-x86_64-0.13.0/zig /usr/local/bin/zig
           zig version
 
-      - name: Resolve script name
+      - name: Resolve script names
+        env:
+          IN_AINAS: ${{ inputs.ainas }}
+          IN_NT: ${{ inputs.nt }}
+          IN_MP: ${{ inputs.mp }}
         run: |
           set -euo pipefail
-          SCRIPT_NAME="${{ inputs.script || 'ainas' }}"
-          case "$SCRIPT_NAME" in
-            ainas|nt|mp) ;;
-            *) echo "不支持的脚本: $SCRIPT_NAME" >&2; exit 1 ;;
-          esac
-          SCRIPT_FILE="$GITHUB_WORKSPACE/src/script/${SCRIPT_NAME}.sh"
-          if [ ! -f "$SCRIPT_FILE" ]; then
-            echo "缺少脚本文件: script/${SCRIPT_NAME}.sh" >&2
+          is_on() { case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in true|1|yes|on) return 0 ;; *) return 1 ;; esac; }
+          [ -n "${IN_AINAS:-}" ] || IN_AINAS=true
+          names=()
+          is_on "$IN_AINAS" && names+=(ainas)
+          is_on "${IN_NT:-false}" && names+=(nt)
+          is_on "${IN_MP:-false}" && names+=(mp)
+          if [ ${#names[@]} -eq 0 ]; then
+            echo "至少需要勾选一个脚本（ainas / nt / mp）" >&2
             exit 1
           fi
-          echo "SCRIPT_NAME=$SCRIPT_NAME" >> "$GITHUB_ENV"
-          echo "SCRIPT_FILE=$SCRIPT_FILE" >> "$GITHUB_ENV"
-          echo "使用脚本: script/${SCRIPT_NAME}.sh"
+          for n in "${names[@]}"; do
+            if [ ! -f "$GITHUB_WORKSPACE/src/script/${n}.sh" ]; then
+              echo "缺少脚本文件: script/${n}.sh" >&2
+              exit 1
+            fi
+          done
+          echo "SCRIPT_NAMES=${names[*]}" >> "$GITHUB_ENV"
+          echo "本次处理的脚本: ${names[*]}"
 
       - name: Checkout and build latest shc
         run: |
@@ -107,65 +122,71 @@ jobs:
           echo "SRC_COMMIT=$SRC_COMMIT" >> "$GITHUB_ENV"
           command -v shc
 
-      - name: Encrypt script for x86_64 and arm
+      - name: Encrypt scripts for x86_64 and arm
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/dist" /tmp/build-x86 /tmp/build-arm64 /tmp/build-arm /tmp/build-armel
+          mkdir -p "$GITHUB_WORKSPACE/dist"
 
-          for d in x86 arm64 arm armel; do
-            cp "$SCRIPT_FILE" "/tmp/build-$d/${SCRIPT_NAME}.sh"
-          done
-          bash -n /tmp/build-x86/${SCRIPT_NAME}.sh
+          for SCRIPT_NAME in $SCRIPT_NAMES; do
+            echo "===== 加密 ${SCRIPT_NAME}.sh ====="
+            rm -rf /tmp/build-x86 /tmp/build-arm64 /tmp/build-arm /tmp/build-armel
+            mkdir -p /tmp/build-x86 /tmp/build-arm64 /tmp/build-arm /tmp/build-armel
 
-          # x86_64：与原有 run 一致，默认动态链接
-          cd /tmp/build-x86
-          shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-amd64-shc"
-          mv "${SCRIPT_NAME}-amd64-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-amd64-shc"
+            for d in x86 arm64 arm armel; do
+              cp "$GITHUB_WORKSPACE/src/script/${SCRIPT_NAME}.sh" "/tmp/build-$d/${SCRIPT_NAME}.sh"
+            done
+            bash -n /tmp/build-x86/${SCRIPT_NAME}.sh
 
-          # arm64：交叉编译并静态链接，避免目标设备 glibc 版本差异
-          cd /tmp/build-arm64
-          CC=aarch64-linux-gnu-gcc LDFLAGS="-static" STRIP=aarch64-linux-gnu-strip \
-            shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-arm64-shc"
-          mv "${SCRIPT_NAME}-arm64-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm64-shc"
+            # x86_64：与原有 run 一致，默认动态链接
+            cd /tmp/build-x86
+            shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-amd64-shc"
+            mv "${SCRIPT_NAME}-amd64-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-amd64-shc"
 
-          # armhf（armv7l / armv8l 32 位系统，如群晖 DS120j、威联通 ARM 机型）：musl 硬浮点静态链接
-          cd /tmp/build-arm
-          CC="zig cc -target arm-linux-musleabihf" LDFLAGS="-static -no-pie" STRIP=true \
-            shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-arm-shc"
-          mv "${SCRIPT_NAME}-arm-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm-shc"
+            # arm64：交叉编译并静态链接，避免目标设备 glibc 版本差异
+            cd /tmp/build-arm64
+            CC=aarch64-linux-gnu-gcc LDFLAGS="-static" STRIP=aarch64-linux-gnu-strip \
+              shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-arm64-shc"
+            mv "${SCRIPT_NAME}-arm64-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm64-shc"
 
-          # armel（armv5 / armv6 老 ARM 设备）：musl 软浮点静态链接
-          cd /tmp/build-armel
-          CC="zig cc -target arm-linux-musleabi" LDFLAGS="-static -no-pie" STRIP=true \
-            shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-armel-shc"
-          mv "${SCRIPT_NAME}-armel-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-armel-shc"
+            # armhf（armv7l / armv8l 32 位系统，如群晖 DS120j、威联通 ARM 机型）：musl 硬浮点静态链接
+            cd /tmp/build-arm
+            CC="zig cc -target arm-linux-musleabihf" LDFLAGS="-static -no-pie" STRIP=true \
+              shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-arm-shc"
+            mv "${SCRIPT_NAME}-arm-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-arm-shc"
 
-          AMD64_BIN="${SCRIPT_NAME}-amd64-shc"
-          ARM64_BIN="${SCRIPT_NAME}-arm64-shc"
-          ARM_BIN="${SCRIPT_NAME}-arm-shc"
-          ARMEL_BIN="${SCRIPT_NAME}-armel-shc"
-          chmod +x "$GITHUB_WORKSPACE/dist/$AMD64_BIN" "$GITHUB_WORKSPACE/dist/$ARM64_BIN" \
-            "$GITHUB_WORKSPACE/dist/$ARM_BIN" "$GITHUB_WORKSPACE/dist/$ARMEL_BIN"
+            # armel（armv5 / armv6 老 ARM 设备）：musl 软浮点静态链接
+            cd /tmp/build-armel
+            CC="zig cc -target arm-linux-musleabi" LDFLAGS="-static -no-pie" STRIP=true \
+              shc -r -f "${SCRIPT_NAME}.sh" -o "${SCRIPT_NAME}-armel-shc"
+            mv "${SCRIPT_NAME}-armel-shc" "$GITHUB_WORKSPACE/dist/${SCRIPT_NAME}-armel-shc"
 
-          # 校验产物架构与链接方式
-          cd "$GITHUB_WORKSPACE/dist"
-          readelf -h "$AMD64_BIN" | grep -q 'Advanced Micro Devices X86-64'
-          readelf -h "$ARM64_BIN" | grep -q 'AArch64'
-          readelf -h "$ARM_BIN" | grep -q 'ARM'
-          readelf -A "$ARM_BIN" | grep -q 'Tag_ABI_VFP_args: VFP registers'
-          readelf -h "$ARMEL_BIN" | grep -q 'ARM'
-          if readelf -A "$ARMEL_BIN" | grep -q 'Tag_ABI_VFP_args: VFP registers'; then
-            echo "$ARMEL_BIN 不是软浮点，停止上传" >&2
-            exit 1
-          fi
-          for f in "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"; do
-            if readelf -l "$f" | grep -q 'INTERP'; then
-              echo "$f 不是静态链接，停止上传" >&2
+            AMD64_BIN="${SCRIPT_NAME}-amd64-shc"
+            ARM64_BIN="${SCRIPT_NAME}-arm64-shc"
+            ARM_BIN="${SCRIPT_NAME}-arm-shc"
+            ARMEL_BIN="${SCRIPT_NAME}-armel-shc"
+            chmod +x "$GITHUB_WORKSPACE/dist/$AMD64_BIN" "$GITHUB_WORKSPACE/dist/$ARM64_BIN" \
+              "$GITHUB_WORKSPACE/dist/$ARM_BIN" "$GITHUB_WORKSPACE/dist/$ARMEL_BIN"
+
+            # 校验产物架构与链接方式
+            cd "$GITHUB_WORKSPACE/dist"
+            readelf -h "$AMD64_BIN" | grep -q 'Advanced Micro Devices X86-64'
+            readelf -h "$ARM64_BIN" | grep -q 'AArch64'
+            readelf -h "$ARM_BIN" | grep -q 'ARM'
+            readelf -A "$ARM_BIN" | grep -q 'Tag_ABI_VFP_args: VFP registers'
+            readelf -h "$ARMEL_BIN" | grep -q 'ARM'
+            if readelf -A "$ARMEL_BIN" | grep -q 'Tag_ABI_VFP_args: VFP registers'; then
+              echo "$ARMEL_BIN 不是软浮点，停止上传" >&2
               exit 1
             fi
+            for f in "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"; do
+              if readelf -l "$f" | grep -q 'INTERP'; then
+                echo "$f 不是静态链接，停止上传" >&2
+                exit 1
+              fi
+            done
+            ls -lh "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
+            sha256sum "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
           done
-          ls -lh "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
-          sha256sum "$AMD64_BIN" "$ARM64_BIN" "$ARM_BIN" "$ARMEL_BIN"
 
       - name: Upload binaries to FTP
         env:
@@ -189,8 +210,9 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
-          script = os.environ["SCRIPT_NAME"]
-          files = [f"{script}-{arch}-shc" for arch in ("amd64", "arm64", "arm", "armel")]
+          scripts = os.environ["SCRIPT_NAMES"].split()
+          archs = ("amd64", "arm64", "arm", "armel")
+          files = [f"{s}-{a}-shc" for s in scripts for a in archs]
 
           ftp = ftplib.FTP()
           ftp.connect(host, port, timeout=30)
@@ -258,23 +280,26 @@ jobs:
         if: always()
         run: |
           {
-            echo "## ${SCRIPT_NAME:-ainas}.sh shc 加密发布"
+            echo "## shc 加密发布"
             echo ""
+            echo "- 脚本: \`${SCRIPT_NAMES:-ainas}\`"
             echo "- docker-src 提交: \`${SRC_COMMIT:-未知}\`（ref: ${{ inputs.src_ref || 'main' }}）"
             echo "- shc 提交: \`${SHC_COMMIT:-未知}\`（ref: ${{ inputs.shc_ref || 'master' }}）"
             echo "- FTP: \`ftp://${FTP_HOST}:${FTP_PORT}\`"
             echo ""
             echo "| 文件 | 架构 | 大小 | SHA256 |"
             echo "|---|---|---|---|"
-            for arch in amd64 arm64 arm armel; do
-              f="dist/${SCRIPT_NAME:-ainas}-${arch}-shc"
-              [ -f "$f" ] || continue
-              case "$arch" in
-                amd64) label="x86_64" ;;
-                arm64) label="aarch64 (static)" ;;
-                arm) label="armv7l/armv8l armhf (musl static)" ;;
-                armel) label="armv5/armv6 armel (musl static)" ;;
-              esac
-              echo "| ${SCRIPT_NAME:-ainas}-${arch}-shc | $label | $(stat -c%s "$f") | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+            for script in ${SCRIPT_NAMES:-ainas}; do
+              for arch in amd64 arm64 arm armel; do
+                f="dist/${script}-${arch}-shc"
+                [ -f "$f" ] || continue
+                case "$arch" in
+                  amd64) label="x86_64" ;;
+                  arm64) label="aarch64 (static)" ;;
+                  arm) label="armv7l/armv8l armhf (musl static)" ;;
+                  armel) label="armv5/armv6 armel (musl static)" ;;
+                esac
+                echo "| ${script}-${arch}-shc | $label | $(stat -c%s "$f") | \`$(sha256sum "$f" | awk '{print $1}')\` |"
+              done
             done
           } >> "$GITHUB_STEP_SUMMARY"
