@@ -256,6 +256,7 @@ jobs:
 
           for SCRIPT_NAME in $SCRIPT_NAMES; do
             echo "===== 封装 ${SCRIPT_NAME}.sh ====="
+            cd /tmp/go-loader
             SCRIPT_FILE="$GITHUB_WORKSPACE/src/script/${SCRIPT_NAME}.sh"
             bash -n "$SCRIPT_FILE"
 
