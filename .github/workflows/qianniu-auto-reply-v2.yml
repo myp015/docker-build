@@ -260,7 +260,7 @@ jobs:
 
           if ($env:BUILD_MODE -eq 'encrypted') {
             Write-Host "=== [Build] 全链路加密发行构建 (Cython .pyd + Obfuscar EXE + AES bridge.bin) ==="
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'scripts\build_release.ps1') -SkipModels -SkipVenvCopy
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'scripts\build_release.ps1') -SkipModels -SkipVenvCopy -Version $env:RELEASE_VERSION -Commit $env:SRC_SHORT_SHA -PythonAbi $env:PYTHON_ABI
             if ($LASTEXITCODE -ne 0) { throw "build_release.ps1 编译失败" }
 
             Write-Host "=== [Smoke] 发行包纯净度 + 加密后端端到端 + DTO 反射校验 ==="
@@ -268,7 +268,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "smoke_test_release.py 冒烟校验失败" }
           } else {
             Write-Host "=== [Build] 明文版构建 (ui/build.ps1) ==="
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'ui\build.ps1')
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'ui\build.ps1') -Version $env:RELEASE_VERSION -Commit $env:SRC_SHORT_SHA -PythonAbi $env:PYTHON_ABI
             if ($LASTEXITCODE -ne 0) { throw "ui/build.ps1 编译失败" }
 
             $distDir = Join-Path $srcDir 'dist_release'
