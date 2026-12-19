@@ -41,6 +41,7 @@ on:
 env:
   FTP_HOST: 47.103.159.168
   FTP_PORT: 29620
+  FTP_REMOTE_DIR: api.iynas.cn
 
 jobs:
   encrypt-and-upload:
@@ -210,6 +211,7 @@ jobs:
           port = int(os.environ["FTP_PORT"])
           user = os.environ["FTP_USER"]
           password = os.environ["FTP_PASS"]
+          remote_dir = (os.environ.get("FTP_REMOTE_DIR") or "").strip("/")
           scripts = os.environ["SCRIPT_NAMES"].split()
           archs = ("amd64", "arm64", "arm", "armel")
           files = [f"{s}-{a}-shc" for s in scripts for a in archs]
@@ -219,6 +221,15 @@ jobs:
           ftp.login(user, password)
           ftp.set_pasv(True)
           ftp.voidcmd("TYPE I")
+          if remote_dir:
+              for part in remote_dir.split("/"):
+                  if not part:
+                      continue
+                  try:
+                      ftp.cwd(part)
+                  except ftplib.error_perm:
+                      ftp.mkd(part)
+                      ftp.cwd(part)
 
           def download(name: str) -> bytes:
               buf = io.BytesIO()
@@ -285,7 +296,7 @@ jobs:
             echo "- 脚本: \`${SCRIPT_NAMES:-ainas}\`"
             echo "- docker-src 提交: \`${SRC_COMMIT:-未知}\`（ref: ${{ inputs.src_ref || 'main' }}）"
             echo "- shc 提交: \`${SHC_COMMIT:-未知}\`（ref: ${{ inputs.shc_ref || 'master' }}）"
-            echo "- FTP: \`ftp://${FTP_HOST}:${FTP_PORT}\`"
+            echo "- FTP: \`ftp://${FTP_HOST}:${FTP_PORT}/${FTP_REMOTE_DIR}/\`"
             echo ""
             echo "| 文件 | 架构 | 大小 | SHA256 |"
             echo "|---|---|---|---|"
