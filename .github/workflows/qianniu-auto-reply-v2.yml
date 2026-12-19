@@ -63,6 +63,8 @@ permissions:
   contents: read
 
 env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: 'utf-8'
   FTP_HOST: 47.103.159.168
   FTP_PORT: 29620
   FTP_REMOTE_DIR: fan.iynas.cn/download
