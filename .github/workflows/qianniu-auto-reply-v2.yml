@@ -485,6 +485,7 @@ jobs:
           import hmac
           import json
           import os
+          import re
 
           out_dir = os.path.join(os.getcwd(), "out")
           base_url = os.environ["DOWNLOAD_BASE_URL"].rstrip("/")
@@ -495,6 +496,15 @@ jobs:
           req_sha = os.environ.get("REQUIREMENTS_SHA256", "")
           force_update = str(os.environ.get("IN_FORCE", "false")).strip().lower() in ("true", "1", "yes")
           sign_key = (os.environ.get("SIGN_KEY") or "").strip()
+          sig_source = "secret" if sign_key else ""
+          if not sign_key:
+              au_cs = os.path.join(os.getcwd(), "src", "ui", "src", "AutoUpdater.cs")
+              if os.path.isfile(au_cs):
+                  with open(au_cs, "r", encoding="utf-8") as af:
+                      m_key = re.search(r'EmbeddedManifestSignKey\s*=\s*"([^"]+)"', af.read())
+                      if m_key:
+                          sign_key = m_key.group(1).strip()
+                          sig_source = "auto_updater_cs"
 
           with open(os.environ["RELEASE_NOTES_FILE"], "r", encoding="utf-8") as f:
               release_notes = f.read().strip()
@@ -531,6 +541,9 @@ jobs:
                   patch_url,
               ])
               sig = hmac.new(sign_key.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+              print(f"HMAC-SHA256 manifest signature generated (source={sig_source})")
+          elif build_mode == "encrypted":
+              raise RuntimeError("Encrypted release requires non-empty HMAC signature (configure UPDATE_SIGN_KEY or AutoUpdater.cs EmbeddedManifestSignKey)")
 
           manifest = {
               "version": version,
