@@ -206,6 +206,20 @@ jobs:
           Get-ChildItem (Join-Path $srcDir 'server\routers') -Filter '*.py' -File | ForEach-Object {
             Copy-Item -Force $_.FullName (Join-Path $binRouters $_.Name)
           }
+          $binMigrations = Join-Path $binServer 'migrations'
+          New-Item -ItemType Directory -Force -Path $binMigrations | Out-Null
+          if (Test-Path (Join-Path $srcDir 'server\migrations')) {
+            Get-ChildItem (Join-Path $srcDir 'server\migrations') -Filter '*.py' -File | ForEach-Object {
+              Copy-Item -Force $_.FullName (Join-Path $binMigrations $_.Name)
+            }
+          }
+
+          # 安装 V9 Web 前端依赖（供类型检查与加密构建打包 web/dist）
+          if (Test-Path (Join-Path $srcDir 'web\package.json')) {
+            Write-Host "安装 V9 Web 前端依赖 (npm --prefix web ci)..."
+            & npm --prefix (Join-Path $srcDir 'web') ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "npm --prefix web ci 失败，退出码: $LASTEXITCODE" }
+          }
 
           if ($env:BUILD_MODE -eq 'encrypted') {
             $relDir = Join-Path $srcDir 'scripts\release'
@@ -240,17 +254,21 @@ jobs:
           $srcDir = Join-Path $PWD 'src'
           $venvPy = Join-Path $srcDir 'bin\server\.venv\Scripts\python.exe'
 
-          Write-Host "=== [Gate 1/3] Python 架构不变量红线 ==="
+          Write-Host "=== [Gate 1/4] Python 架构不变量红线 ==="
           & $venvPy (Join-Path $srcDir 'server\selftest\test_architecture_invariants.py')
           if ($LASTEXITCODE -ne 0) { throw "架构红线门禁失败" }
 
-          Write-Host "=== [Gate 2/3] bridge.js 核心单测 ==="
-          & node (Join-Path $srcDir 'server\selftest\js\test_bridge_core.js')
-          if ($LASTEXITCODE -ne 0) { throw "bridge.js 单测失败" }
+          Write-Host "=== [Gate 2/4] V9 模块化 bridge Node 单测 ==="
+          & node --test (Join-Path $srcDir 'server\selftest\js\test_v9_bridge_modules.mjs')
+          if ($LASTEXITCODE -ne 0) { throw "V9 bridge 单测失败" }
 
-          Write-Host "=== [Gate 3/3] C# 核心状态机自测 ==="
-          & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'ui\selftest\run_csharp_tests.ps1')
-          if ($LASTEXITCODE -ne 0) { throw "C# 核心状态机自测失败" }
+          Write-Host "=== [Gate 3/4] V9 Web SPA TypeScript 类型检查 ==="
+          & npm --prefix (Join-Path $srcDir 'web') run typecheck
+          if ($LASTEXITCODE -ne 0) { throw "Web typecheck 失败" }
+
+          Write-Host "=== [Gate 4/4] V9 极薄外壳 C# 门禁自测 ==="
+          & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'shell\selftest_shell.ps1')
+          if ($LASTEXITCODE -ne 0) { throw "V9 外壳自测失败" }
 
       - name: Build executable and backend
         run: |
@@ -259,28 +277,35 @@ jobs:
           $venvPy = Join-Path $srcDir 'bin\server\.venv\Scripts\python.exe'
 
           if ($env:BUILD_MODE -eq 'encrypted') {
-            Write-Host "=== [Build] 全链路加密发行构建 (Cython .pyd + Obfuscar EXE + AES bridge.bin) ==="
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'scripts\build_release.ps1') -SkipModels -SkipVenvCopy -Version $env:RELEASE_VERSION -Commit $env:SRC_SHORT_SHA -PythonAbi $env:PYTHON_ABI
+            Write-Host "=== [Build] V9 全链路加密发行构建 (Web SPA + Cython .pyd + Obfuscar EXE + AES bridge.bin) ==="
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'scripts\build_release.ps1') -SkipModels -SkipVenvCopy -SkipSmoke -Version $env:RELEASE_VERSION -Commit $env:SRC_SHORT_SHA -PythonAbi $env:PYTHON_ABI
             if ($LASTEXITCODE -ne 0) { throw "build_release.ps1 编译失败" }
 
-            Write-Host "=== [Smoke] 发行包纯净度 + 加密后端端到端 + DTO 反射校验 ==="
+            Write-Host "=== [Smoke] 发行包纯净度 + V9 内存解密前端/鉴权 + DTO/HostBridge 反射校验 ==="
             & $venvPy (Join-Path $srcDir 'scripts\release\smoke_test_release.py') --skip-models
             if ($LASTEXITCODE -ne 0) { throw "smoke_test_release.py 冒烟校验失败" }
           } else {
-            Write-Host "=== [Build] 明文版构建 (ui/build.ps1) ==="
-            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'ui\build.ps1') -Version $env:RELEASE_VERSION -Commit $env:SRC_SHORT_SHA -PythonAbi $env:PYTHON_ABI
-            if ($LASTEXITCODE -ne 0) { throw "ui/build.ps1 编译失败" }
+            Write-Host "=== [Build] 明文版构建 (shell/build_shell.ps1) ==="
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $srcDir 'shell\build_shell.ps1') -OutDir (Join-Path $srcDir 'bin') -Version $env:RELEASE_VERSION -Commit $env:SRC_SHORT_SHA -PythonAbi $env:PYTHON_ABI
+            if ($LASTEXITCODE -ne 0) { throw "shell/build_shell.ps1 编译失败" }
 
             $distDir = Join-Path $srcDir 'dist_release'
             if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
             New-Item -ItemType Directory -Force -Path "$distDir\server\routers" | Out-Null
+            New-Item -ItemType Directory -Force -Path "$distDir\server\migrations" | Out-Null
             New-Item -ItemType Directory -Force -Path "$distDir\server\tools" | Out-Null
             New-Item -ItemType Directory -Force -Path "$distDir\server\data\rules" | Out-Null
             New-Item -ItemType Directory -Force -Path "$distDir\server\data\prompts" | Out-Null
 
-            Copy-Item -Force (Join-Path $srcDir 'bin\QianniuAutoReplyV2.exe') "$distDir\QianniuAutoReplyV2.exe"
+            Copy-Item -Force (Join-Path $srcDir 'bin\QianniuShell.exe') "$distDir\QianniuAutoReplyV2.exe"
+            Copy-Item -Force (Join-Path $srcDir 'bin\WebView2Loader.dll') "$distDir\WebView2Loader.dll"
+            Copy-Item -Force (Join-Path $srcDir 'bin\Microsoft.Web.WebView2.Core.dll') "$distDir\Microsoft.Web.WebView2.Core.dll"
+            Copy-Item -Force (Join-Path $srcDir 'bin\Microsoft.Web.WebView2.WinForms.dll') "$distDir\Microsoft.Web.WebView2.WinForms.dll"
             Copy-Item -Force (Join-Path $srcDir 'server\*.py') "$distDir\server\"
             Copy-Item -Force (Join-Path $srcDir 'server\routers\*.py') "$distDir\server\routers\"
+            if (Test-Path (Join-Path $srcDir 'server\migrations')) {
+              Copy-Item -Force (Join-Path $srcDir 'server\migrations\*.py') "$distDir\server\migrations\"
+            }
             Copy-Item -Force (Join-Path $srcDir 'server\config.example.json') "$distDir\server\config.example.json"
             if (Test-Path (Join-Path $srcDir 'server\tools\qn_sqlite.dll')) {
               Copy-Item -Force (Join-Path $srcDir 'server\tools\qn_sqlite.dll') "$distDir\server\tools\qn_sqlite.dll"
@@ -303,12 +328,16 @@ jobs:
           if (Test-Path $patchStage) { Remove-Item -Recurse -Force $patchStage }
 
           New-Item -ItemType Directory -Force -Path "$patchStage\server\routers" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$patchStage\server\migrations" | Out-Null
           New-Item -ItemType Directory -Force -Path "$patchStage\server\tools" | Out-Null
           New-Item -ItemType Directory -Force -Path "$patchStage\server\data\rules" | Out-Null
           New-Item -ItemType Directory -Force -Path "$patchStage\server\data\prompts" | Out-Null
 
           # 仅包含程序文件（绝不含 config.json / .venv / models / data/shops / *.db）
           Copy-Item -Force "$distDir\QianniuAutoReplyV2.exe" "$patchStage\QianniuAutoReplyV2.exe"
+          foreach ($wv in @('WebView2Loader.dll','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll')) {
+            if (Test-Path "$distDir\$wv") { Copy-Item -Force "$distDir\$wv" "$patchStage\$wv" }
+          }
           Copy-Item -Force (Join-Path $srcDir 'server\requirements.txt') "$patchStage\server\requirements.txt"
           Copy-Item -Force "$distDir\server\config.example.json" "$patchStage\server\config.example.json"
           Copy-Item -Force "$distDir\server\tools\*" "$patchStage\server\tools\"
@@ -319,10 +348,16 @@ jobs:
           if ($env:BUILD_MODE -eq 'encrypted') {
             Copy-Item -Force "$distDir\server\*.pyd" "$patchStage\server\"
             Copy-Item -Force "$distDir\server\routers\*.pyd" "$patchStage\server\routers\"
+            if (Test-Path "$distDir\server\migrations") {
+              Copy-Item -Force "$distDir\server\migrations\*.pyd" "$patchStage\server\migrations\"
+            }
             Copy-Item -Force "$distDir\server\app_entry.py" "$patchStage\server\app_entry.py"
           } else {
             Copy-Item -Force "$distDir\server\*.py" "$patchStage\server\"
             Copy-Item -Force "$distDir\server\routers\*.py" "$patchStage\server\routers\"
+            if (Test-Path "$distDir\server\migrations") {
+              Copy-Item -Force "$distDir\server\migrations\*.py" "$patchStage\server\migrations\"
+            }
             if (Test-Path "$distDir\server\data\prompts") {
               Copy-Item -Force "$distDir\server\data\prompts\*" "$patchStage\server\data\prompts\"
             }
@@ -433,7 +468,9 @@ jobs:
           import _builtin_assets, schemas, normalize, takeover_state
           p = _builtin_assets.load_builtin_prompt("system.md")
           assert p and len(p) > 200, f"system.md decrypt failed: len={len(p or '')}"
-          print("PORTABLE_BUILTIN_ASSETS_OK", len(p))
+          w = _builtin_assets.load_builtin_web_asset("index.html")
+          assert w and b'id="root"' in w, f"index.html decrypt failed: len={len(w or b'')}"
+          print("PORTABLE_BUILTIN_ASSETS_OK", len(p), len(w))
           '@
             [System.IO.File]::WriteAllText($verifyPy, $verifyCode, (New-Object System.Text.UTF8Encoding($false)))
             $env:FULL_SERVER_DIR = "$fullStage\server"
@@ -498,13 +535,15 @@ jobs:
           sign_key = (os.environ.get("SIGN_KEY") or "").strip()
           sig_source = "secret" if sign_key else ""
           if not sign_key:
-              au_cs = os.path.join(os.getcwd(), "src", "ui", "src", "AutoUpdater.cs")
-              if os.path.isfile(au_cs):
-                  with open(au_cs, "r", encoding="utf-8") as af:
-                      m_key = re.search(r'EmbeddedManifestSignKey\s*=\s*"([^"]+)"', af.read())
-                      if m_key:
-                          sign_key = m_key.group(1).strip()
-                          sig_source = "auto_updater_cs"
+              for rel_au in (("src", "shell", "native", "AutoUpdater.cs"), ("src", "ui", "src", "AutoUpdater.cs")):
+                  au_cs = os.path.join(os.getcwd(), *rel_au)
+                  if os.path.isfile(au_cs):
+                      with open(au_cs, "r", encoding="utf-8") as af:
+                          m_key = re.search(r'EmbeddedManifestSignKey\s*=\s*"([^"]+)"', af.read())
+                          if m_key:
+                              sign_key = m_key.group(1).strip()
+                              sig_source = "auto_updater_cs"
+                              break
 
           with open(os.environ["RELEASE_NOTES_FILE"], "r", encoding="utf-8") as f:
               release_notes = f.read().strip()
