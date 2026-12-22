@@ -8,7 +8,7 @@ name: rustdesk-server
 #   2) build-binaries 交叉编译 hbbs / hbbr / rustdesk-utils（amd64 / arm64v8 / armv7）
 #   3) docker        基于 lejianwen/rustdesk-api + s6-overlay 构建各架构镜像
 #   4) manifest      合并多架构镜像并推送 myp015/rustdesk-server-s6:latest 与 :<YYYYMMDD>
-#   5) install-files 打包各架构二进制 zip 与 docker-compose.yml，上传到 myp015/rustdesk 的 nightly Release
+#   5) install-files 打包各架构二进制 zip 与 docker-compose.yml，按版本上传到 myp015/rustdesk 的 rustdesk-server-<版本> Release
 
 on:
   workflow_dispatch:
@@ -17,7 +17,6 @@ env:
   IMAGE: myp015/rustdesk-server-s6
   SRC_REPO: myp015/rustdesk-server
   RELEASE_REPO: myp015/rustdesk
-  RELEASE_TAG: nightly
 
 jobs:
   sync-source:
@@ -225,18 +224,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   install-files:
-    name: upload install files to nightly release
+    name: upload install files to versioned release
     needs: [sync-source, build-binaries]
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout source (compose file)
+      - name: Checkout source (Cargo.toml + compose file)
         uses: actions/checkout@v4
         with:
           repository: ${{ env.SRC_REPO }}
           token: ${{ secrets.SRC_TOKEN }}
           ref: ${{ needs.sync-source.outputs.sha }}
           path: src
-          sparse-checkout: docker-compose.yml
 
       - name: Download all binaries
         uses: actions/download-artifact@v4
@@ -263,13 +261,21 @@ jobs:
           GH_TOKEN: ${{ secrets.SRC_TOKEN }}
         run: |
           set -euo pipefail
-          if ! gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --repo "$RELEASE_REPO" --prerelease \
-              --title "Nightly" --notes "Nightly builds (RustDesk client + server)"
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' src/Cargo.toml | head -n1)
+          if [ -z "$version" ]; then
+            echo "::error::failed to read version from rustdesk-server Cargo.toml"
+            exit 1
           fi
-          gh release upload "$RELEASE_TAG" out/* --repo "$RELEASE_REPO" --clobber
+          tag="rustdesk-server-${version}"
+          if ! gh release view "$tag" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$RELEASE_REPO" --prerelease \
+              --title "RustDesk Server ${version}" \
+              --notes "RustDesk 服务端 ${version} 安装文件（hbbs / hbbr / rustdesk-utils 多架构 zip 与 docker-compose.yml）"
+          fi
+          gh release upload "$tag" out/* --repo "$RELEASE_REPO" --clobber
           {
             echo "### RustDesk 服务端安装文件已上传"
-            echo "- 仓库：[\`${RELEASE_REPO}\` 的 ${RELEASE_TAG} Release](https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG})"
+            echo "- 版本：${version}"
+            echo "- 仓库：[\`${RELEASE_REPO}\` 的 ${tag} Release](https://github.com/${RELEASE_REPO}/releases/tag/${tag})"
             echo "- 文件：$(ls out | tr '\n' ' ')"
           } >> "$GITHUB_STEP_SUMMARY"
