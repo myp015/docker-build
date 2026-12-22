@@ -1,4 +1,4 @@
-name: rustdesk-server
+name: rustdesk-server-build
 
 # RustDesk 服务端定制版（myp015/rustdesk-server = 官方 rustdesk/rustdesk-server master
 #   + lejianwen/rustdesk-server forapi 私有补丁 + 屏蔽服务端升级检查）
