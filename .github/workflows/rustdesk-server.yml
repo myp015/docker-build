@@ -1,0 +1,275 @@
+name: rustdesk-server
+
+# RustDesk 服务端定制版（myp015/rustdesk-server = 官方 rustdesk/rustdesk-server master
+#   + lejianwen/rustdesk-server forapi 私有补丁 + 屏蔽服务端升级检查）
+# 每次运行：
+#   1) sync-source   拉取最新官方 rustdesk/rustdesk-server master，自动合并回私有 fork
+#                    （有冲突则失败并提示人工解决，不会带旧代码静默构建）
+#   2) build-binaries 交叉编译 hbbs / hbbr / rustdesk-utils（amd64 / arm64v8 / armv7）
+#   3) docker        基于 lejianwen/rustdesk-api + s6-overlay 构建各架构镜像
+#   4) manifest      合并多架构镜像并推送 myp015/rustdesk-server-s6:latest 与 :<YYYYMMDD>
+#   5) install-files 打包各架构二进制 zip 与 docker-compose.yml，上传到 myp015/rustdesk 的 nightly Release
+
+on:
+  workflow_dispatch:
+
+env:
+  IMAGE: myp015/rustdesk-server-s6
+  SRC_REPO: myp015/rustdesk-server
+  RELEASE_REPO: myp015/rustdesk
+  RELEASE_TAG: nightly
+
+jobs:
+  sync-source:
+    name: sync latest upstream
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+      date: ${{ steps.sync.outputs.date }}
+      upstream_sha: ${{ steps.sync.outputs.upstream_sha }}
+      synced: ${{ steps.sync.outputs.synced }}
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          token: ${{ secrets.SRC_TOKEN }}
+          ref: master
+          path: src
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Merge latest upstream master
+        id: sync
+        working-directory: src
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/rustdesk/rustdesk-server.git
+          git fetch --no-tags upstream master
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          echo "upstream_sha=${upstream_sha}" >> "$GITHUB_OUTPUT"
+
+          before=$(git rev-parse HEAD)
+          if git merge --no-edit -m "merge: sync upstream rustdesk-server master (${upstream_sha})" FETCH_HEAD; then
+            after=$(git rev-parse HEAD)
+            if [ "$before" != "$after" ]; then
+              echo "合并到新的官方提交 ${upstream_sha}，回推私有 fork"
+              git push origin HEAD:master
+              echo "synced=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "私有 fork 已包含最新官方 master (${upstream_sha})"
+              echo "synced=false" >> "$GITHUB_OUTPUT"
+            fi
+            git submodule update --init --recursive
+            echo "sha=${after}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::合并官方 master ${upstream_sha} 到 ${SRC_REPO} 发生冲突，请本地解决补丁冲突后推送 fork"
+            git diff --name-only --diff-filter=U || true
+            git merge --abort || true
+            exit 1
+          fi
+          echo "date=$(date -u +'%Y%m%d')" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        run: |
+          {
+            echo "### rustdesk-server 源码同步"
+            echo "- 官方 master：\`${UPSTREAM_SHA}\`"
+            echo "- 构建提交：\`${SHA}\`（是否更新 fork：${SYNCED}）"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
+          SHA: ${{ steps.sync.outputs.sha }}
+          SYNCED: ${{ steps.sync.outputs.synced }}
+
+  build-binaries:
+    name: build ${{ matrix.name }}
+    needs: sync-source
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: amd64, target: x86_64-unknown-linux-musl }
+          - { name: arm64v8, target: aarch64-unknown-linux-musl }
+          - { name: armv7, target: armv7-unknown-linux-musleabihf }
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          token: ${{ secrets.SRC_TOKEN }}
+          ref: ${{ needs.sync-source.outputs.sha }}
+          submodules: recursive
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: rustdesk-server-${{ matrix.name }}
+
+      - name: Build
+        run: cross build --release --all-features --target ${{ matrix.target }}
+
+      - name: Publish binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-linux-${{ matrix.name }}
+          path: |
+            target/${{ matrix.target }}/release/hbbs
+            target/${{ matrix.target }}/release/hbbr
+            target/${{ matrix.target }}/release/rustdesk-utils
+          if-no-files-found: error
+
+  docker:
+    name: docker ${{ matrix.name }}
+    needs: [sync-source, build-binaries]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: amd64, docker_platform: linux/amd64, s6_platform: x86_64 }
+          - { name: arm64v8, docker_platform: linux/arm64, s6_platform: aarch64 }
+          - { name: armv7, docker_platform: linux/arm/v7, s6_platform: armhf }
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          token: ${{ secrets.SRC_TOKEN }}
+          ref: ${{ needs.sync-source.outputs.sha }}
+          path: src
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-linux-${{ matrix.name }}
+          path: src/docker/rootfs/usr/bin
+
+      - name: Make binaries executable
+        run: chmod -v a+x src/docker/rootfs/usr/bin/*
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./src/docker
+          platforms: ${{ matrix.docker_platform }}
+          push: true
+          provenance: false
+          build-args: |
+            S6_ARCH=${{ matrix.s6_platform }}
+          tags: |
+            ${{ env.IMAGE }}:${{ needs.sync-source.outputs.date }}-${{ matrix.name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ env.SRC_REPO }}
+            org.opencontainers.image.revision=${{ needs.sync-source.outputs.sha }}
+          cache-from: type=gha,scope=rustdesk-server-${{ matrix.name }}
+          cache-to: type=gha,scope=rustdesk-server-${{ matrix.name }},mode=max
+
+  manifest:
+    name: manifest and push latest
+    needs: [sync-source, docker]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Create and push multi-arch manifests
+        run: |
+          set -euo pipefail
+          DATE="${{ needs.sync-source.outputs.date }}"
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${DATE}" \
+            --tag "${IMAGE}:latest" \
+            "${IMAGE}:${DATE}-amd64" \
+            "${IMAGE}:${DATE}-arm64v8" \
+            "${IMAGE}:${DATE}-armv7"
+          docker buildx imagetools inspect "${IMAGE}:latest"
+          {
+            echo "### RustDesk 服务端镜像已推送"
+            echo "- \`${IMAGE}:latest\`"
+            echo "- \`${IMAGE}:${DATE}\`"
+            echo "- 平台：linux/amd64, linux/arm64, linux/arm/v7"
+            echo "- 源码提交：\`${{ needs.sync-source.outputs.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  install-files:
+    name: upload install files to nightly release
+    needs: [sync-source, build-binaries]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source (compose file)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          token: ${{ secrets.SRC_TOKEN }}
+          ref: ${{ needs.sync-source.outputs.sha }}
+          path: src
+          sparse-checkout: docker-compose.yml
+
+      - name: Download all binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-linux-*
+          path: artifacts
+
+      - name: Pack install files
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip
+          mkdir -p out
+          for d in artifacts/binaries-linux-*; do
+            name=$(basename "$d" | sed 's/^binaries-linux-//')
+            chmod +x "$d"/*
+            (cd "$d" && zip -j "../../out/rustdesk-server-linux-${name}.zip" hbbs hbbr rustdesk-utils)
+          done
+          cp src/docker-compose.yml out/rustdesk-server-docker-compose.yml
+          ls -l out
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$RELEASE_REPO" --prerelease \
+              --title "Nightly" --notes "Nightly builds (RustDesk client + server)"
+          fi
+          gh release upload "$RELEASE_TAG" out/* --repo "$RELEASE_REPO" --clobber
+          {
+            echo "### RustDesk 服务端安装文件已上传"
+            echo "- 仓库：[\`${RELEASE_REPO}\` 的 ${RELEASE_TAG} Release](https://github.com/${RELEASE_REPO}/releases/tag/${RELEASE_TAG})"
+            echo "- 文件：$(ls out | tr '\n' ' ')"
+          } >> "$GITHUB_STEP_SUMMARY"
