@@ -1,0 +1,111 @@
+name: rustdesk
+
+# RustDesk 定制版（myp015/rustdesk，已合并官方 1.5.5 并屏蔽更新提示）
+#   1) docker-image：用仓库自带 Dockerfile（Debian + CMake + vcpkg + Rust 构建环境镜像）
+#      构建并推送 myp015/rustdesk:latest 与 :<YYYYMMDD>（linux/amd64）
+#   2) client-build：通过 GitHub API 触发 myp015/rustdesk 的 Flutter Nightly Build，
+#      编译各平台客户端并上传到 myp015/rustdesk 仓库的 nightly Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      src_ref:
+        description: 'myp015/rustdesk 的分支或 tag（默认 master）'
+        required: false
+        default: 'master'
+        type: string
+      build_client:
+        description: '同时触发客户端编译并上传到 myp015/rustdesk 的 nightly Release'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  IMAGE: myp015/rustdesk
+  SRC_REPO: myp015/rustdesk
+
+jobs:
+  docker-image:
+    name: build image (linux/amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout rustdesk
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SRC_REPO }}
+          token: ${{ secrets.SRC_TOKEN }}
+          ref: ${{ inputs.src_ref || 'master' }}
+          path: rustdesk
+
+      - name: Set env
+        working-directory: rustdesk
+        run: |
+          echo "BUILD_DATE=$(date +'%Y%m%d')" >> "$GITHUB_ENV"
+          echo "SRC_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD || secrets.DOCKERHUB_PASSWORD }}
+
+      # Dockerfile 里下载的是 x64 的 libsciter-gtk.so 且 vcpkg 依赖以 x86_64 为准，只构建 amd64
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./rustdesk
+          file: ./rustdesk/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.BUILD_DATE }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ env.SRC_REPO }}
+            org.opencontainers.image.revision=${{ env.SRC_SHA }}
+          cache-from: type=gha,scope=rustdesk
+          cache-to: type=gha,scope=rustdesk,mode=max
+
+  client-build:
+    name: trigger client build (nightly release)
+    if: ${{ inputs.build_client }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch flutter-nightly on rustdesk repo
+        env:
+          GH_TOKEN: ${{ secrets.SRC_TOKEN }}
+          REF: ${{ inputs.src_ref || 'master' }}
+        run: |
+          set -euo pipefail
+          before=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          gh workflow run flutter-nightly.yml --repo "$SRC_REPO" --ref "$REF"
+
+          run_id=""
+          for _ in $(seq 1 12); do
+            runs_json=$(gh run list --repo "$SRC_REPO" --workflow flutter-nightly.yml \
+              --event workflow_dispatch --limit 10 --json databaseId,createdAt,status)
+            run_id=$(jq -r --arg before "$before" \
+              '[.[] | select(.createdAt >= $before)] | sort_by(.createdAt) | last | .databaseId // empty' \
+              <<<"$runs_json")
+            if [ -n "$run_id" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          if [ -z "$run_id" ]; then
+            echo "::warning::客户端构建已触发但暂未查到运行记录，请查看 https://github.com/${SRC_REPO}/actions/workflows/flutter-nightly.yml"
+            exit 0
+          fi
+
+          run_url="https://github.com/${SRC_REPO}/actions/runs/${run_id}"
+          echo "客户端构建已提交：${run_url}"
+          {
+            echo "### RustDesk 客户端构建已触发"
+            echo "- 运行记录：${run_url}"
+            echo "- 产物：上传到 [\`${SRC_REPO}\` 的 nightly Release](https://github.com/${SRC_REPO}/releases/tag/nightly)"
+          } >> "$GITHUB_STEP_SUMMARY"
